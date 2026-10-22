@@ -20,8 +20,19 @@ pub fn acquire_single_instance() -> bool {
         let name: Vec<u16> = MUTEX_NAME.encode_utf16().chain(std::iter::once(0)).collect();
         let handle = CreateMutexW(None, true, PCWSTR(name.as_ptr()));
         match handle {
-            Ok(_) => GetLastError() != ERROR_ALREADY_EXISTS,
-            Err(_) => true, // mutex yaratib bo'lmasa — tekshiruvdan o'tamiz
+            Ok(_) => {
+                let already = GetLastError() == ERROR_ALREADY_EXISTS;
+                if already {
+                    eprintln!("[yangi-klaviyatura] boshqa nusxa allaqachon ishlayapti.");
+                }
+                !already
+            }
+            Err(e) => {
+                // Mutexni yaratib bo'lmadi — tekshiruvni o'tkazib yuboramiz,
+                // lekin jim qoldirmaymiz (muammo bo'lishi mumkin).
+                eprintln!("[yangi-klaviyatura] yakka nusxa nazoratini o'rnatib bo'lmadi: {e:?}");
+                true
+            }
         }
     }
 }

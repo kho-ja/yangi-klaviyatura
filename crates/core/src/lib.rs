@@ -35,6 +35,27 @@ pub enum Output {
     Replace { delete_before: usize, text: String },
 }
 
+impl Output {
+    /// Buyruqni ekran matniga qo'llaydi.
+    ///
+    /// Ekran buferi — foydalanuvchi ko'rayotgan matn. Platforma qatlamida
+    /// haqiqiy ekran o'rniga ishlatiladi (testlar, o'z-o'zini tekshirish).
+    pub fn apply_to(&self, screen: &mut String) {
+        match self {
+            Output::Insert(text) => screen.push_str(text),
+            Output::Replace {
+                delete_before,
+                text,
+            } => {
+                for _ in 0..*delete_before {
+                    screen.pop();
+                }
+                screen.push_str(text);
+            }
+        }
+    }
+}
+
 /// Aniq qoidalar bo'yicha konvertatsiya.
 ///
 /// `push` har bir bosilgan belgini qabul qiladi. Belgi darhol chiqariladi

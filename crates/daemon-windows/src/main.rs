@@ -13,24 +13,18 @@
 //! - Ctrl/Alt bosilgan holatda konvertatsiya qilmaymiz (dastur shortcutlari buzilmasin)
 //! - Elevated (admin) oynalarga yuborish saklansa — asl tugma o'tib ketadi
 
+mod action;
 mod guard;
 mod hook;
 mod inject;
 mod layout;
 
+use action::DaemonState;
 use yangi_klaviyatura_engine::Engine;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let debug = args.iter().any(|a| a == "--debug");
-
-    // Yakka nusxa nazorati: ikki daemon bir vaqtda ishlasa, ular bir-birining
-    // yuborgan belgilarini ko'rmaydi (LLKHF_INJECTED filtri) va engine holati
-    // ekrandan ajraladi — matn buziladi.
-    if !guard::acquire_single_instance() {
-        eprintln!("[yangi-klaviyatura] daemon allaqachon ishlayapti (yakka nusxa nazorati).");
-        std::process::exit(1);
-    }
 
     // Boshlang'ich katalog: exe yonidagi `data/` — model va lug'at shu yerda.
     let data_dir: std::path::PathBuf = args
@@ -94,34 +88,12 @@ fn main() {
             let mut screen = String::new();
             for ch in text.chars() {
                 for o in engine.push(ch) {
-                    match o {
-                        yangi_klaviyatura_core::Output::Insert(s) => screen.push_str(&s),
-                        yangi_klaviyatura_core::Output::Replace {
-                            delete_before,
-                            text,
-                        } => {
-                            for _ in 0..delete_before {
-                                screen.pop();
-                            }
-                            screen.push_str(&text);
-                        }
-                    }
+                    o.apply_to(&mut screen);
                 }
             }
             // Oxirgi so'z ham yakunlanadi (foydalanuvchi to'xtaganda).
             for o in engine.flush() {
-                match o {
-                    yangi_klaviyatura_core::Output::Insert(s) => screen.push_str(&s),
-                    yangi_klaviyatura_core::Output::Replace {
-                        delete_before,
-                        text,
-                    } => {
-                        for _ in 0..delete_before {
-                            screen.pop();
-                        }
-                        screen.push_str(&text);
-                    }
-                }
+                o.apply_to(&mut screen);
             }
             println!("kirish : {text}");
             println!("natija : {screen}");
@@ -135,6 +107,17 @@ fn main() {
             println!("baytlar: {hex}");
             return;
         }
+    }
+
+    // Yakka nusxa nazorati: ikki daemon bir vaqtda ishlasa, ular bir-birining
+    // yuborgan belgilarini ko'rmaydi (LLKHF_INJECTED filtri) va engine holati
+    // ekrandan ajraladi — matn buziladi.
+    //
+    // Diqqat: bu **faqat haqiqiy daemon** uchun — o'z-o'zini tekshirish
+    // rejimi (`--selftest`) daemon ishga tushmagan holda ishlaydi.
+    if !guard::acquire_single_instance() {
+        eprintln!("[yangi-klaviyatura] daemon allaqachon ishlayapti (yakka nusxa nazorati).");
+        std::process::exit(1);
     }
 
     println!("Yangi o'zbek klaviaturasi — Windows daemon");
@@ -154,5 +137,8 @@ fn main() {
         println!("[yangi-klaviyatura] DEBUG yoqilgan — har bir belgi loglanadi");
     }
 
-    hook::run(engine); // bloklaydi (message loop)
+    // Holat platforma qatlamiga beriladi — u qaror qabul qilmaydi, faqat
+    // `action::decide` ni chaqiradi.
+    let state = DaemonState::with_engine(engine);
+    hook::run(state); // bloklaydi (message loop)
 }
