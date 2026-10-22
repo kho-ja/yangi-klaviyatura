@@ -78,6 +78,14 @@ impl Converter {
     pub fn flush(&mut self) {
         self.last = None;
     }
+
+    /// Holatni tozalaydi — kursor ko'chirilganda yoki belgi o'chirilganda.
+    ///
+    /// Aks holda eski `o`/`g` eslab qoladi va foydalanuvchi keyin apostrof
+    /// bosganda **noto'g'ri joyda** konvertatsiya bo'ladi.
+    pub fn reset(&mut self) {
+        self.last = None;
+    }
 }
 
 /// Butun satrni konvertatsiya qiladi (test va offline o'lchash uchun).

@@ -96,8 +96,11 @@ pub fn to_new_alphabet(s: &str) -> String {
     yangi_klaviyatura_core::process(&normalize_apostrophes(s))
 }
 
-/// sh → ş, ch → ç (faqat kichik harflarda; chapdan o'ngga, ustma-ust).
+/// sh → ş, ch → ç (chapdan o'ngga, ustma-ust).
 /// Task 2 maqsadida: o'zbek so'zlarida bu digraflar yangi harflarga aylanadi.
+///
+/// Katta harfli variantlar ham qo'llaniladi: so'z boshidagi "Shahar" →
+/// "Şahar" (boshqacha yozilsa, lug'at qarori ishlamay qoladi).
 pub fn convert_digraphs(s: &str) -> String {
     let chars: Vec<char> = s.chars().collect();
     let mut out = String::with_capacity(s.len());
@@ -110,8 +113,18 @@ pub fn convert_digraphs(s: &str) -> String {
                     i += 2;
                     continue;
                 }
+                ('S', 'h') => {
+                    out.push('\u{015E}');
+                    i += 2;
+                    continue;
+                }
                 ('c', 'h') => {
                     out.push('\u{00E7}');
+                    i += 2;
+                    continue;
+                }
+                ('C', 'h') => {
+                    out.push('\u{00C7}');
                     i += 2;
                     continue;
                 }

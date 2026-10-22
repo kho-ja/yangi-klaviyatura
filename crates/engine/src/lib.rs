@@ -54,6 +54,10 @@ struct Edit {
     original: String,
     /// So'zning yangi holati.
     updated: String,
+    /// Tahdirdan keyin ekranga qo'shilgan chegara belgisi (odatda
+    /// bo'shliq). Undo hisobga olinadi — aks holda kursor so'zdan keyingi
+    /// belgi orqasida turgan holatda o'chirish noto'g'ri miqdorda bo'ladi.
+    trailing: String,
     /// Hali hech narsa bosilmaganmi (bosilgan bo'lsa — qaytarib bo'lmaydi).
     fresh: bool,
 }
@@ -195,6 +199,11 @@ impl Engine {
             if let Some(o) = self.finalize_word() {
                 out.push(o);
             }
+            // Chegara belgisi tahdirning keyingi qismi bo'ladi — undo
+            // hisobiga olinadi (kursor so'zdan keyingi belgi orqasida).
+            if let Some(e) = self.last_edit.as_mut() {
+                e.trailing.push(ch);
+            }
             for o in self.rules.push(ch) {
                 out.push(o);
             }
@@ -219,6 +228,9 @@ impl Engine {
     /// belgisining asosiy sababi edi).
     pub fn backspace(&mut self) {
         self.mark_stale();
+        // Qoidalar holati ham tozalanadi — aks holda o'chirilgan `o`/`g`
+        // eslab qoladi va keyingi apostrof noto'g'ri konvertatsiya qiladi.
+        self.rules.reset();
         if self.word.raw.pop().is_some() {
             self.word.emitted.pop();
         }
@@ -229,6 +241,7 @@ impl Engine {
     /// Bundan keyin kiritilgan belgi o'yin emas — joriy so'zni to'xtatamiz.
     pub fn reset_word(&mut self) {
         self.mark_stale();
+        self.rules.reset();
         self.word = WordState::default();
     }
 
@@ -242,9 +255,13 @@ impl Engine {
         if !edit.fresh {
             return None;
         }
+        // Ekranda so'z va uning keyingi chegara belgisi turibdi — ikkalasini
+        // ham o'chirib, asl holatini (shu chegara belgisi bilan) qaytaramiz.
+        let mut text = edit.original;
+        text.push_str(&edit.trailing);
         Some(Output::Replace {
-            delete_before: edit.updated.chars().count(),
-            text: edit.original,
+            delete_before: edit.updated.chars().count() + edit.trailing.chars().count(),
+            text,
         })
     }
 
@@ -307,6 +324,7 @@ impl Engine {
             self.last_edit = Some(Edit {
                 original: emitted.clone(),
                 updated: chosen.clone(),
+                trailing: String::new(),
                 fresh: true,
             });
             Some(Output::Replace {
@@ -318,15 +336,24 @@ impl Engine {
 
     /// So'z uchun yakuniy shaklni tanlaydi.
     fn decide(&self, raw: &str) -> Option<String> {
+        // Model qatlami o'chirilgan bo'lsa — faqat aniq qoidalar ishlaydi
+        // (model o'chirilgan holatda chiqamiz).
+        if !self.model_enabled {
+            return None;
+        }
+        // Model kichik harf bilan ishlaydi — nomzodlar ham shu fazoda
+        // yaratiladi, katta harf keyin tiklanadi.
+        let lower = raw.to_lowercase();
+
         // Apostrof bor bo'lsa — qoida mexanik: foydalanuvchi belgini
         // qo'ydi, demak u to'g'ri joyda (o'zbekcha matnda apostrof faqat
         // glottal belgini bildiradi). Model bu yerda faqat sh/ch'ni hal qiladi.
-        let has_apostrophe = raw.chars().any(|c| normalize::is_apostrophe(c));
+        let has_apostrophe = lower.chars().any(|c| normalize::is_apostrophe(c));
 
         let candidates: Vec<String> = if has_apostrophe {
-            vec![to_new_alphabet(&raw)]
+            vec![to_new_alphabet(&lower)]
         } else {
-            task1_candidates(&raw)
+            task1_candidates(&lower)
         };
 
         // Model yoki lug'at yo'q — aniq qoidalardan tashqari hech narsa
@@ -388,21 +415,27 @@ impl Default for Engine {
     }
 }
 
-/// Kirishdagi so'zning birinchi harfi katta bo'lsa, natija ham katta
-/// boshlanadi.
+/// Kirishdagi so'zning katta-kichik harflarini natijaga tiklaydi.
+///
+/// "O'zbek" → "Özbek"; "O'ZBEK" → "ÖZBEK" (butun katta harfli so'z).
 fn match_capitalization(raw: &str, result: &str) -> String {
-    let first_upper = raw
-        .chars()
-        .next()
-        .map(|c| c.is_uppercase())
-        .unwrap_or(false);
-    if !first_upper {
+    let letters: Vec<char> = raw.chars().filter(|c| c.is_alphabetic()).collect();
+    if letters.is_empty() {
         return result.to_string();
     }
-    let mut chars = result.chars();
-    match chars.next() {
-        Some(c) => c.to_uppercase().collect::<String>() + chars.as_str(),
-        None => result.to_string(),
+    // Butun so'z katta harf bilan yozilganmi?
+    if letters.iter().all(|c| c.is_uppercase()) {
+        return result.to_uppercase();
+    }
+    // Faqat birinchi harf katta bo'lsa.
+    if letters[0].is_uppercase() {
+        let mut chars = result.chars();
+        match chars.next() {
+            Some(c) => c.to_uppercase().collect::<String>() + chars.as_str(),
+            None => result.to_string(),
+        }
+    } else {
+        result.to_string()
     }
 }
 
@@ -458,11 +491,31 @@ mod tests {
     }
 
     #[test]
+    fn capitalised_words_are_converted() {
+        let mut e = Engine::new();
+        e.lexicon = Some(lexicon());
+        // So'z boshidagi katta harf qarorni buzmasligi kerak.
+        let out = apply("Ozbek Shahar ", &mut e);
+        assert_eq!(out, "Özbek Şahar ");
+    }
+
+    #[test]
+    fn model_can_be_switched_off() {
+        let mut e = Engine::new();
+        e.lexicon = Some(lexicon());
+        e.set_model_enabled(false);
+        // Model o'chirilgan — apostrof tiklanmaydi (faqat aniq qoidalar).
+        let out = apply("ozbek ", &mut e);
+        assert_eq!(out, "ozbek ");
+    }
+
+    #[test]
     fn backspace_reverts_automatic_fix() {
         let mut e = Engine::new();
         e.lexicon = Some(lexicon());
-        // "ozbek " → avtomatik "özbek" bo'ladi
-        let _ = apply("ozbek ", &mut e);
+        // "ozbek " → avtomatik "özbek " bo'ladi
+        let mut screen = apply("ozbek ", &mut e);
+        assert_eq!(screen, "özbek ");
         // Endi backspace — avtomatik tahrir qaytarilishi kerak.
         let undo = e.try_undo().expect("undo mavjud bo'lishi kerak");
         match undo {
@@ -470,10 +523,13 @@ mod tests {
                 delete_before,
                 text,
             } => {
-                // Ekranda "özbek" (5 belgi) turibdi — uni o'chirib, asl
-                // "ozbek" ni qaytaramiz.
-                assert_eq!(delete_before, 5);
-                assert_eq!(text, "ozbek");
+                // Buyruqni ekranga qo'llab ko'ramiz — so'z asl holatga
+                // qaytishi va bo'shliq saqlanishi kerak.
+                for _ in 0..delete_before {
+                    screen.pop();
+                }
+                screen.push_str(&text);
+                assert_eq!(screen, "ozbek ", "ekran asl holatga qaytishi kerak");
             }
             _ => unreachable!(),
         }
