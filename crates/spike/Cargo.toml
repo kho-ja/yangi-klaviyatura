@@ -1,0 +1,11 @@
+[package]
+name = "yangi-klaviyatura-spike"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Offline evaluation spike: tutuq belgisi restoration + sh/ch conversion measurement"
+
+[dependencies]
+yangi-klaviyatura-core = { path = "../core" }
+yangi-klaviyatura-engine = { path = "../engine" }
+flate2 = "1"

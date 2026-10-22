@@ -1,0 +1,8 @@
+# Build artefaktlari
+/target
+target/
+**/target/
+
+# Korpuslar, model va o'lchov natijalari (katta, CC/GPL litsenziyali)
+/data
+*.bak

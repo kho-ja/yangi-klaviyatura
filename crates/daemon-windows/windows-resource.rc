@@ -1,0 +1,26 @@
+// Windows resursi — dastur "pasporti".
+// Antiviruslar nomlanish ma'lumotlarini tekshiradi: nomi, tavsifi va
+// muallifi ko'rsatilgan dastur ishonchliroq ko'rinadi.
+1 VERSIONINFO
+FILEVERSION 0,1,0,0
+PRODUCTVERSION 0,1,0,0
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "Yangi O'zbek Klaviaturasi"
+            VALUE "FileDescription", "Yangi o'zbek alifbosiga avtomatik konvertatsiya (klaviatura yordamchisi)"
+            VALUE "FileVersion", "0.1.0"
+            VALUE "InternalName", "yangi-klaviyatura"
+            VALUE "LegalCopyright", "MIT litsenziyasi"
+            VALUE "OriginalFilename", "yangi-klaviyatura.exe"
+            VALUE "ProductName", "Yangi O'zbek Klaviaturasi"
+            VALUE "ProductVersion", "0.1.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x419, 1200
+    END
+END
