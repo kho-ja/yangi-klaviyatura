@@ -367,7 +367,7 @@ impl Engine {
         // Inglizcha so'z mexanik qoida bilan buzilgan bo'lsa — asl holiga
         // qaytaramiz (ADR-0006). Bu model qarori emas, mexanik qoidaning
         // istisnosi: shuning uchun model o'chirilgan bo'lsa ham ishlaydi.
-        if emitted != raw && self.is_english_word(&raw) {
+        if emitted != raw && self.is_foreign_word(&raw) {
             self.prev_word_id = self
                 .model
                 .as_ref()
@@ -408,13 +408,20 @@ impl Engine {
     ///
     /// Apostrof variantlari normalize qilinadi; ro'yxatda apostrofsiz
     /// shakl saqlangan bo'lsa ham topiladi (`oclock` uslubi).
-    fn is_english_word(&self, raw: &str) -> bool {
-        if self.reject.is_empty() {
-            return false;
-        }
+    fn is_foreign_word(&self, raw: &str) -> bool {
         let lower = raw.to_lowercase();
         let normalized = normalize_apostrophes(&lower);
-        self.reject.contains(&normalized) || self.reject.contains(&strip_apostrophes(&normalized))
+        // 1. Apostrofli ro'yxat (o'clock va shunga o'xshash).
+        if self.reject.contains(&normalized) || self.reject.contains(&strip_apostrophes(&normalized)) {
+            return true;
+        }
+        // 2. Luǵat tekshiruvi — eski shakl tanilmasa, chet el.
+        if let Some(lex) = &self.lexicon {
+            if !lex.contains_form(&normalized) && !lex.contains_form(&strip_apostrophes(&normalized)) {
+                return true;
+            }
+        }
+        false
     }
 
     /// So'z uchun yakuniy shaklni tanlaydi.
@@ -568,6 +575,10 @@ mod tests {
                 "bosh",
                 "boş",
                 "o'zbek",
+                "yo'l",
+                "yöl",
+                "yo'l",
+                "yöl",
                 "yozish",
                 "yoziş",
                 "ishlaydi",
@@ -699,7 +710,9 @@ mod tests {
     #[test]
     fn immediate_rule_works_without_model() {
         let mut e = Engine::new();
-        assert_eq!(apply("o'zbek", &mut e), "özbek");
+        assert_eq!(apply("o'zbek",
+                "yo'l",
+                "yöl", &mut e), "özbek");
     }
 
     #[test]
