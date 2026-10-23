@@ -35,7 +35,7 @@ o'zgartiradi va natija **boshqacha ko'rinmaydi**: hech qachon oraliq
    matn xizmati; Linux: IBus engine). Foydalanuvchi o'zi tanlaydi.
 3. **Ikki qatlamli konvertatsiya** — darhol (`o'` → `ö`) va so'z chegarasida
    (tutuq belgisi tiklash, `sh`/`ch` → `ş`/`ç`).
-4. **Tugma (toggle)** — `Alt+Shift` va tray ikonkasi: bir bosish bilan
+4. **Tugma (toggle)** — `Ctrl+Alt+Y` va tray ikonkasi: bir bosish bilan
    o'chiriladi, "klaviatura tilini" almashtirish kabi.
 5. **Xato tuzatish** — avtomatik to'g'rilgan so'zni `backspace` bilan
    asl holatga qaytarish mumkin bo'lishi kerak (foydalanuvchi ko'rib,

@@ -130,7 +130,7 @@ fn main() {
         println!("[yangi-klaviyatura] model topilmadi — faqat aniq qoidalar ishlaydi");
         println!("  (model: {}, lug'at: {})", model_path.display(), lexicon_path.display());
     }
-    println!("[yangi-klaviyatura] yoqib-o'chirish: Alt+Shift");
+    println!("[yangi-klaviyatura] yoqib-o'chirish: Ctrl+Alt+Y");
     println!("[yangi-klaviyatura] sinash: 'o' + apostrof bosing — ö paydo bo'lishi kerak.");
     if debug {
         hook::set_debug(true);

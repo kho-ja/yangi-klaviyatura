@@ -18,18 +18,15 @@ use yangi_klaviyatura_engine::Engine;
 /// va hamma platformada bir xil ishlaydi.
 pub mod vk {
     pub const BACK: u32 = 0x08;
-    pub const SHIFT: u32 = 0x10;
-    pub const MENU: u32 = 0x12;    pub const END: u32 = 0x23;
+    pub const END: u32 = 0x23;
     pub const HOME: u32 = 0x24;
     pub const LEFT: u32 = 0x25;
     pub const UP: u32 = 0x26;
     pub const RIGHT: u32 = 0x27;
     pub const DOWN: u32 = 0x28;
     pub const DELETE: u32 = 0x2E;
-    pub const LSHIFT: u32 = 0xA0;
-    pub const RSHIFT: u32 = 0xA1;
-    pub const LMENU: u32 = 0xA4;
-    pub const RMENU: u32 = 0xA5;
+    /// Y — yoqish/o'chirish kombinatsiyasining tugmasi (Ctrl+Alt+Y).
+    pub const Y: u32 = 0x59;
 }
 
 /// Klaviatura hodisasi — platformaga bog'liq bo'lmagan ko'rinish.
@@ -115,10 +112,10 @@ pub struct DaemonState {
     pub engine: Engine,
     /// Vosita yoqilganmi.
     pub enabled: bool,
-    /// Alt bosilgan holda.
-    alt_held: bool,
-    /// Shift bosilgan holda.
-    shift_held: bool,
+    /// Y tugmasi bosilib turibdimi — bitta bosilish bitta almashuv
+    /// beradi (klaviatura takrori vositani bir necha marta
+    /// almashtirmasin).
+    y_held: bool,
 }
 
 impl Default for DaemonState {
@@ -132,8 +129,7 @@ impl DaemonState {
         Self {
             engine: Engine::new(),
             enabled: true,
-            alt_held: false,
-            shift_held: false,
+            y_held: false,
         }
     }
 
@@ -142,8 +138,7 @@ impl DaemonState {
         Self {
             engine,
             enabled: true,
-            alt_held: false,
-            shift_held: false,
+            y_held: false,
         }
     }
 }
@@ -171,13 +166,27 @@ pub fn decide(event: &KeyEvent, state: &mut DaemonState) -> Action {
         return Action::Ignore;
     }
 
-    if !event.down {
-        // Tugma qo'yilganda — modifier holatini tozalaymiz.
-        if is_alt(event.vk) {
-            state.alt_held = false;
-        } else if is_shift(event.vk) {
-            state.shift_held = false;
+    // --- Ctrl+Alt+Y: yoqish/o'chirish ---
+    // Y tugmasi bosilishi ham, qo'yilishi ham alohida kuzatiladi: bitta
+    // bosilish bitta almashuv beradi. `y_held` tekshiruvi bo'lmasa,
+    // foydalanuvchi tugmani ushlab turganda klaviatura takrori (autorepeat)
+    // vositani bir necha marta bir ketda almashtirdi.
+    if event.vk == vk::Y {
+        if event.down {
+            if event.ctrl && event.alt && !state.y_held {
+                state.enabled = !state.enabled;
+                // Holat o'zgarganda so'z holati tozalanadi — keyingi so'z
+                // to'g'ri boshlanadi.
+                state.engine.reset_word();
+                state.y_held = true;
+            }
+        } else {
+            state.y_held = false;
         }
+        return Action::PassThrough;
+    }
+
+    if !event.down {
         return Action::PassThrough;
     }
 
@@ -199,34 +208,7 @@ pub fn decide(event: &KeyEvent, state: &mut DaemonState) -> Action {
         return Action::PassThrough;
     }
 
-    // --- Alt+Shift: yoqish/o'chirish ---
-    if is_alt(event.vk) || is_shift(event.vk) {
-        let other_held = if is_alt(event.vk) {
-            state.shift_held
-        } else {
-            state.alt_held
-        };
-        if is_alt(event.vk) {
-            state.alt_held = true;
-        } else {
-            state.shift_held = true;
-        }
-        if other_held {
-            state.enabled = !state.enabled;
-            // Holat o'zgarganda so'z holati tozalanadi — keyingi so'z
-            // to'g'ri boshlanadi.
-            state.engine.reset_word();
-            // Modifikator holatlari tozalanadi: aks holda foydalanuvchi
-            // Shift'ni qo'yib yana bosilsa, kombinatsiya takrorlanib
-            // vosita yana o'z holatini o'zgartirardi (tasodifiy juft
-            // almashuv). Keyingi almashuv uchun ikkala tugma ham qayta
-            // bosilishi kerak.
-            state.alt_held = false;
-            state.shift_held = false;
-        }
-        return Action::PassThrough;
-    }
-
+    // O'chirilgan vosita — hech narsani konvertatsiya qilmaydi.
     if !state.enabled {
         return Action::PassThrough;
     }
@@ -263,14 +245,6 @@ fn is_navigation(vk: u32) -> bool {
             | vk::UP
             | vk::DOWN
     )
-}
-
-fn is_alt(vk: u32) -> bool {
-    vk == vk::MENU || vk == vk::LMENU || vk == vk::RMENU
-}
-
-fn is_shift(vk: u32) -> bool {
-    vk == vk::SHIFT || vk == vk::LSHIFT || vk == vk::RSHIFT
 }
 
 #[cfg(test)]
@@ -324,35 +298,49 @@ mod tests {
     }
 
     #[test]
-    fn alt_shift_bir_marta_almashtiradi() {
+    fn ctrl_alt_y_bitta_marta_almashadi() {
         let mut s = state();
         assert!(s.enabled);
 
-        // Alt bosildi — o'zgarish yo'q.
-        decide(&KeyEvent::special_down(vk::MENU), &mut s);
-        assert!(s.enabled, "faqat Alt bosilishi yetarli emas");
+        let bosish = KeyEvent::special_down(vk::Y).with_modifiers(true, true, false);
+        decide(&bosish, &mut s);
+        assert!(!s.enabled, "Ctrl+Alt+Y vositani o'chirishi kerak");
 
-        // Shift bosildi — yoqish/o'chirish.
-        decide(&KeyEvent::special_down(vk::SHIFT), &mut s);
-        assert!(!s.enabled, "Alt+Shift vositani o'chirishi kerak");
-
-        // Takror Shift bosilishi hech narsani o'zgartirmaydi.
-        decide(&KeyEvent::up(vk::SHIFT), &mut s);
-        decide(&KeyEvent::special_down(vk::SHIFT), &mut s);
-        assert!(!s.enabled, "yoqilgan holatda o'zgarish bo'lmasligi kerak");
+        // Klaviatura takrori (autorepeat): tugma qo'yilmasdan yana
+        // "bosilganda" — bitta bosilish bitta almashuv beradi.
+        decide(&bosish, &mut s);
+        assert!(!s.enabled, "usshlab turilgan Y yana almashmasligi kerak");
     }
 
     #[test]
-    fn alt_shift_qayta_yoqadi() {
+    fn ctrl_alt_y_qayta_bosilganda_yana_almashadi() {
         let mut s = state();
-        decide(&KeyEvent::special_down(vk::MENU), &mut s);
-        decide(&KeyEvent::special_down(vk::SHIFT), &mut s);
+        decide(&KeyEvent::special_down(vk::Y).with_modifiers(true, true, false), &mut s);
         assert!(!s.enabled);
-        decide(&KeyEvent::up(vk::MENU), &mut s);
-        decide(&KeyEvent::up(vk::SHIFT), &mut s);
-        decide(&KeyEvent::special_down(vk::MENU), &mut s);
-        decide(&KeyEvent::special_down(vk::SHIFT), &mut s);
-        assert!(s.enabled, "qayta bosilganda yoqilishi kerak");
+        // Qo'yildi — holat tozalandi.
+        decide(&KeyEvent::up(vk::Y).with_modifiers(true, true, false), &mut s);
+        decide(&KeyEvent::special_down(vk::Y).with_modifiers(true, true, false), &mut s);
+        assert!(s.enabled, "qayta bosilganda qayta yoqilishi kerak");
+    }
+
+    #[test]
+    fn to_liq_kombinatsiyasiz_y_almashmaydi() {
+        let mut s = state();
+        decide(&KeyEvent::special_down(vk::Y).with_modifiers(false, false, false), &mut s);
+        decide(&KeyEvent::special_down(vk::Y).with_modifiers(true, false, false), &mut s);
+        decide(&KeyEvent::special_down(vk::Y).with_modifiers(false, true, false), &mut s);
+        decide(&KeyEvent::special_down(vk::Y).with_modifiers(false, false, true), &mut s);
+        assert!(s.enabled, "Ctrl+Alt'siz Y vositani almashirmasligi kerak");
+    }
+
+    #[test]
+    fn y_tugmasi_qo_yilganda_almashmaydi() {
+        let mut s = state();
+        decide(&KeyEvent::special_down(vk::Y).with_modifiers(true, true, false), &mut s);
+        assert!(!s.enabled);
+        decide(&KeyEvent::up(vk::Y).with_modifiers(false, false, false), &mut s);
+        decide(&KeyEvent::up(vk::Y).with_modifiers(false, false, false), &mut s);
+        assert!(!s.enabled, "qo'yish hodisasi holatni o'zgartirmasligi kerak");
     }
 
     #[test]

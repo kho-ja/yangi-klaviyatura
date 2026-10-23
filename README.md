@@ -13,7 +13,7 @@ Ikki qatlam:
 
 `sh`/`ch` uchun zaxira — sozlanuvchi **shift-qoida** (Savodxon uslubida).
 
-Yoqib-o'chirish: **`Alt+Shift`** yoki tray ikonkasi (ikkalasi, config'da o'zgaradi).
+Yoqib-o'chirish: **`Ctrl+Alt+Y`** yoki tray ikonkasi (ikkalasi, config'da o'zgaradi).
 
 ## Hozirgi holat
 

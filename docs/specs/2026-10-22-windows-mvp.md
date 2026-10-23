@@ -35,7 +35,7 @@ Windows uchun fon dasturi (daemon), u:
    so'zni asl holatga qaytaradi.
 4. **Foydalanuvchi qo'lda tegilgan matnni himoya qiladi**: kursor bilan orqaga borib
    kiritilgan belgilar qayta konvertatsiya qilinmaydi.
-5. **Bir tugma bilan yoqiladi** (`Alt+Shift`) va tray ikonkasi orqali boshqariladi.
+5. **Bir tugma bilan yoqiladi** (`Ctrl+Alt+Y`) va tray ikonkasi orqali boshqariladi.
 6. **OS til ro'yxatida ko'rinadi** — Windows Text Services (TSF) orqali ro'yxatdan
    "O'zbek (Yangi)" tanlanadi.
 7. **Antivirus ogohlantirmaydi** — imzolangan binary, to'liq versiya ma'lumotlari, kod
@@ -88,7 +88,7 @@ Windows uchun fon dasturi (daemon), u:
 
 ### Boshqaruv (yoqish/o'chirish)
 
-19. As an foydalanuvchi, I want `Alt+Shift` bosib vositani bir zumda o'chirsa va yana bosib
+19. As an foydalanuvchi, I want `Ctrl+Alt+Y` bosib vositani bir zumda o'chirsa va yana bosib
     yoqsa, so that boshqa ishlarda xalq bo'lmasin.
 20. As an foydalanuvchi, I want tray ikonkasi ko'rinib tursin, so that vosita holatini
     ko'rib turishim mumkin bo'lsin.
@@ -182,7 +182,9 @@ Windows uchun fon dasturi (daemon), u:
 
 ### Boshqaruv
 
-- `Alt+Shift` — yoqish/o'chirish (ikkala tugma birga bosilganda, bir marta).
+- `Ctrl+Alt+Y` — yoqish/o'chirish (bitta bosilish bitta almashuv; klaviatura takrori
+  almashuvni takrorlamasin). *O'zgarish: 2026-10-23 — avval `Alt+Shift` edi, Windows'ning
+  til almashtirgichi bilan to'qnashuvi tufayli o'zgartirildi (ADR-0004).*
 - Tray ikonkasi: holat, model yoqish/o'chirish, vositani to'liq to'xtatish.
 - Windows bilan birga ishga tushish (autostart).
 
@@ -242,7 +244,7 @@ buzilishlar kelib chiqqan.
   to'g'ri, noto'g'ri, xorijiy so'z, katta harf, apostrof variantlari.
 - **Platform seam testlari**: injected event filtrlanadi; `Ctrl`/`Alt` bilan tugma
   konvertatsiyalanmaydi; navigatsiya tugmalari so'zni to'xtatadi; `backspace` avval undo,
-  keyin oddiy o'chirish; `Alt+Shift` bittadan bir marta almashadi.
+  keyin oddiy o'chirish; `Ctrl+Alt+Y` bir bosilishga bitta marta almashadi.
 - **Sifat mezoni** (olchov jo'natiladigan engine ustida): precision ≥ 98 % — yangiliklar
   korpusida, mustaqil holda o'lchanadigan (treyningdan ajratilgan) to'plamda. Recall
   kuzatuv uchun. **O'lchov qaysi kodni o'lchashi tekshiriladi** — spike o'z qarorini emas,
