@@ -256,6 +256,16 @@ mod tests {
         DaemonState::new()
     }
 
+    /// T2 (#5): qo'lda/past matn himoyasi — `injected` hodisalar
+    /// konvertatsiyadan chetlab o'tiladi.
+    #[test]
+    fn manual_input_is_ignored() {
+        let mut s = state();
+        let mut ev = KeyEvent::char_down(0x41, 'o');
+        ev.injected = true;
+        assert_eq!(decide(&ev, &mut s), Action::Ignore);
+    }
+
     #[test]
     fn oddiy_belgi_otkaziladi() {
         let mut s = state();
