@@ -185,6 +185,10 @@ Windows uchun fon dasturi (daemon), u:
 - `Ctrl+Alt+Y` — yoqish/o'chirish (bitta bosilish bitta almashuv; klaviatura takrori
   almashuvni takrorlamasin). *O'zgarish: 2026-10-23 — avval `Alt+Shift` edi, Windows'ning
   til almashtirgichi bilan to'qnashuvi tufayli o'zgartirildi (ADR-0004).*
+- Yangi harflarni yozish: `o'` → `ö`, `O'` → `Ö`, `g'` → `ğ`, `G'` → `Ğ` (katta harflar
+  Shift bilan yoziladi), `sh`/`ch` → `ş`/`ç` so'z chegarasida. *Qaror ADR-0005: Ctrl+Alt+harf
+  kombinatsiyalari ishlatilmaydi (dastur hotkeylari bilan to'qnashuv xavfi); avtomatik bosh
+  harf — foydali topildi, kelajakda ixtiyoriy funksiya (T11, standart o'chirilgan).*
 - Tray ikonkasi: holat, model yoqish/o'chirish, vositani to'liq to'xtatish.
 - Windows bilan birga ishga tushish (autostart).
 
