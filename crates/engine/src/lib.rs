@@ -26,7 +26,9 @@ pub mod normalize;
 use std::collections::HashSet;
 
 use crate::candidate::task1_candidates;
-use crate::normalize::{convert_digraphs, is_word_char, to_new_alphabet};
+use crate::normalize::{
+    convert_digraphs, is_word_char, normalize_apostrophes, strip_apostrophes, to_new_alphabet,
+};
 use crate::ngram::NgramModel;
 use yangi_klaviyatura_core::{Converter, Output};
 
@@ -36,6 +38,25 @@ use yangi_klaviyatura_core::{Converter, Output};
 /// 6.0 yetarli: lug'atda topilgan so'z har doim lug'atda yo'q so'zdan
 /// ustun bo'ladi. Qiymat eval to'plamida sozlanmagan (a priori).
 const LEXICON_BONUS: f64 = 6.0;
+
+/// Apostrofli inglizcha so'zlar (kod bilan birga keladi).
+///
+/// Tashqi `english_reject.txt` ro'yxati faqat apostrofsiz so'zlardan
+/// tuzilgan — unda `o'clock` kabi so'zlar yo'q. Ular aynan mexanik
+/// qoida buzadigan so'zlar (`o'` → `ö`), shuning uchun ro'yxat kodda
+/// saqlanadi: u har qanday muhitda mavjud bo'ladi.
+///
+/// Format: bir satr — bir so'z, kichik harflar, UTF-8.
+const BUILTIN_REJECT: &str = include_str!("../data/english_apostrophe.txt");
+
+/// Kod bilan keladigan inglizcha istisnolar to'plami.
+fn builtin_reject() -> HashSet<String> {
+    BUILTIN_REJECT
+        .lines()
+        .map(|line| normalize_apostrophes(line.trim().to_lowercase().as_str()))
+        .filter(|word| !word.is_empty() && !word.starts_with('#'))
+        .collect()
+}
 
 /// Konvertatsiya natijasi — platforma qatlami bajaradigan buyruq.
 pub use yangi_klaviyatura_core::Output as EngineOutput;
@@ -93,6 +114,13 @@ struct WordState {
     raw: String,
     /// Hozir ekranda ko'rinayotgan shakl (aniq qoidalar qo'llanilgan).
     emitted: String,
+    /// Har bir ekran belgisi nechta xom belgidan yasalgani.
+    ///
+    /// `o'` → `ö`: ekranda bitta belgi, xom holatda ikkita. Backspace
+    /// ekrandan bitta belgini o'chiradi — demak xom holatdan ham aynan
+    /// shuncha belgi o'chishi kerak. `spans` uzunligi har doim `emitted`
+    /// belgilari soniga teng.
+    spans: Vec<usize>,
 }
 
 impl Engine {
@@ -102,7 +130,7 @@ impl Engine {
             rules: Rules::new(),
             model: None,
             lexicon: None,
-            reject: HashSet::new(),
+            reject: builtin_reject(),
             word: WordState::default(),
             prev_word_id: None,
             model_enabled: true,
@@ -120,8 +148,11 @@ impl Engine {
     }
 
     /// Chet el so'zlari ro'yxati (ingliz va boshqa tillar).
+    ///
+    /// Kod bilan keladigan apostrofli istisnolar saqlanadi — berilgan
+    /// ro'yxat ularga **qo'shiladi**.
     pub fn with_reject(mut self, reject: HashSet<String>) -> Self {
-        self.reject = reject;
+        self.reject.extend(reject);
         self
     }
 
@@ -130,6 +161,8 @@ impl Engine {
         self.model_enabled = enabled;
         if !enabled {
             self.word = WordState::default();
+            // Model o'chirilganda eski tahrirni qaytarishning ma'nosi yo'q.
+            self.last_edit = None;
         }
     }
 
@@ -162,14 +195,19 @@ impl Engine {
         let Ok(model) = NgramModel::load(model_path) else {
             return false;
         };
-        let Ok(words) = lexicon::load_word_list(lexicon_path) else {
+        let Ok(mut words) = lexicon::load_word_list(lexicon_path) else {
             return false;
         };
         if let Some(rp) = reject_path {
             if let Ok(r) = lexicon::load_word_list(rp) {
-                self.reject = r;
+                self.reject.extend(r);
             }
         }
+        // Lug'at qurilayotganda korpusdagi inglizcha so'zlar ham mexanik
+        // qoidadan o'tgan bo'lishi mumkin ("o'clock" → "öclock"). Bunday
+        // yozuvlar lug'atda turmasligi kerak — aks holda model ularni
+        // "to'g'ri o'zbekcha" deb qo'llab-quvvatlaydi.
+        prune_english_artifacts(&mut words, &self.reject);
         let suffixes = match affix_path {
             Some(ap) if ap.exists() => lexicon::load_affix_suffixes(ap).unwrap_or_default(),
             _ => Vec::new(),
@@ -231,7 +269,14 @@ impl Engine {
         // Qoidalar holati ham tozalanadi — aks holda o'chirilgan `o`/`g`
         // eslab qoladi va keyingi apostrof noto'g'ri konvertatsiya qiladi.
         self.rules.reset();
-        if self.word.raw.pop().is_some() {
+        // Ekrandan bitta belgi o'chdi. U bir nechta xom belgidan yasalgan
+        // bo'lishi mumkin (`o'` → `ö`) — shuning uchun xom holatdan ham
+        // aynan o'shancha belgi olib tashlanadi. Aks holda `o` xom holatda
+        // qolib, keyingi so'z noto'g'ri "tuzatiladi".
+        if let Some(span) = self.word.spans.pop() {
+            for _ in 0..span {
+                self.word.raw.pop();
+            }
             self.word.emitted.pop();
         }
     }
@@ -243,6 +288,8 @@ impl Engine {
         self.mark_stale();
         self.rules.reset();
         self.word = WordState::default();
+        // Kursor ko'chgan — bigram konteksti endi ishonchli emas.
+        self.prev_word_id = None;
     }
 
     /// Oxirgi avtomatik tahdirni qaytarish (undo).
@@ -251,6 +298,8 @@ impl Engine {
     /// xatosini sezib, asl holatga qaytarishi mumkin. Faqat tahirdan keyin
     /// hech narsa bosilmagan bo'lsa ishlaydi.
     pub fn try_undo(&mut self) -> Option<Output> {
+        // Eskirgan yozuv ham olinadi (qayta ishlatilmaydi) — har bir
+        // backspace ko'pi bilan bir marta qaytaradi.
         let edit = self.last_edit.take()?;
         if !edit.fresh {
             return None;
@@ -273,17 +322,34 @@ impl Engine {
     }
 
     /// Chiqarilgan buyruq bo'yicha ekrandagi holatni yangilaydi.
+    ///
+    /// Bu faqat **bir bosishning** qoidalar buyrug'i uchun chaqiriladi:
+    /// shu bosishda xom holatga bitta belgi qo'shilgan bo'ladi.
     fn track(&mut self, o: &Output) {
         match o {
-            Output::Insert(s) => self.word.emitted.push_str(s),
+            Output::Insert(s) => {
+                self.word.emitted.push_str(s);
+                for _ in 0..s.chars().count() {
+                    self.word.spans.push(1);
+                }
+            }
             Output::Replace {
                 delete_before,
                 text,
             } => {
+                // O'chirilgan ekran belgilarining xom hissasi yig'iladi.
+                let mut consumed = 0;
                 for _ in 0..*delete_before {
                     self.word.emitted.pop();
+                    consumed += self.word.spans.pop().unwrap_or(0);
                 }
+                let count = text.chars().count();
                 self.word.emitted.push_str(text);
+                for i in 0..count {
+                    // Joriy bosishning xom belgisi oxirgi yangi belgiga
+                    // qo'shiladi (`o` + `'` → `ö` = 2 xom belgi).
+                    self.word.spans.push(if i + 1 == count { consumed + 1 } else { 1 });
+                }
             }
         }
     }
@@ -296,6 +362,20 @@ impl Engine {
         }
         let raw = std::mem::take(&mut self.word.raw);
         let emitted = std::mem::take(&mut self.word.emitted);
+        self.word.spans.clear();
+
+        // Inglizcha so'z mexanik qoida bilan buzilgan bo'lsa — asl holiga
+        // qaytaramiz (ADR-0006). Bu model qarori emas, mexanik qoidaning
+        // istisnosi: shuning uchun model o'chirilgan bo'lsa ham ishlaydi.
+        if emitted != raw && self.is_english_word(&raw) {
+            self.prev_word_id = self
+                .model
+                .as_ref()
+                .and_then(|m| m.id(&raw.to_lowercase()));
+            // Foydalanuvchi yozgan shakl tiklanadi — bu "tahrir" emas,
+            // shuning uchun undo yozuvi yaratilmaydi.
+            return Some(replace_tail(&emitted, &raw));
+        }
 
         let chosen = self.decide(&raw)?;
         // Model qarori faqat kichik harfli shaklni qaytaradi — kirishdagi
@@ -310,16 +390,6 @@ impl Engine {
         if chosen == emitted {
             None
         } else {
-            // Minimal tahrir: faqat farq qismini almashtiramiz
-            // ("yozish" → "yoziş" uchun faqat "sh" o'chadi, so'zning
-            // bosh qismi tegilmaydi — foydalanuvchiga kamroq ko'rinadi).
-            let common = emitted
-                .chars()
-                .zip(chosen.chars())
-                .take_while(|(a, b)| a == b)
-                .count();
-            let delete_before = emitted.chars().count() - common;
-            let text: String = chosen.chars().skip(common).collect();
             // Qaytarish uchun tahdirni saqlaymiz.
             self.last_edit = Some(Edit {
                 original: emitted.clone(),
@@ -327,11 +397,24 @@ impl Engine {
                 trailing: String::new(),
                 fresh: true,
             });
-            Some(Output::Replace {
-                delete_before,
-                text,
-            })
+            // Minimal tahrir: faqat farq qismini almashtiramiz
+            // ("yozish" → "yoziş" uchun faqat "sh" o'chadi, so'zning
+            // bosh qismi tegilmaydi — foydalanuvchiga kamroq ko'rinadi).
+            Some(replace_tail(&emitted, &chosen))
         }
+    }
+
+    /// So'z inglizcha istisnolar ro'yxatida bormi.
+    ///
+    /// Apostrof variantlari normalize qilinadi; ro'yxatda apostrofsiz
+    /// shakl saqlangan bo'lsa ham topiladi (`oclock` uslubi).
+    fn is_english_word(&self, raw: &str) -> bool {
+        if self.reject.is_empty() {
+            return false;
+        }
+        let lower = raw.to_lowercase();
+        let normalized = normalize_apostrophes(&lower);
+        self.reject.contains(&normalized) || self.reject.contains(&strip_apostrophes(&normalized))
     }
 
     /// So'z uchun yakuniy shaklni tanlaydi.
@@ -436,6 +519,35 @@ fn match_capitalization(raw: &str, result: &str) -> String {
         }
     } else {
         result.to_string()
+    }
+}
+
+/// Ekrandagi `from` ni `to` ga aylantiradigan **minimal** buyruq: umumiy
+/// boshlanish qismi tegilmaydi (`yozish` → `yoziş` uchun faqat `sh`).
+fn replace_tail(from: &str, to: &str) -> Output {
+    let common = from
+        .chars()
+        .zip(to.chars())
+        .take_while(|(a, b)| a == b)
+        .count();
+    Output::Replace {
+        delete_before: from.chars().count() - common,
+        text: to.chars().skip(common).collect(),
+    }
+}
+
+/// Lug'atdan inglizcha so'zlarning mexanik konvertatsiyasini olib tashlaydi.
+///
+/// Korpusda inglizcha `o'clock` uchragan bo'lsa, lug'at qurilayotganda u
+/// `öclock` bo'lib tushgan. Bunday yozuv model uchun "haqiqiy o'zbekcha
+/// so'z" bo'lib ko'rinadi va xatoni qo'llab-quvvatlaydi. Ro'yxatdagi har
+/// bir so'zning mexanik shaklini hisoblab, lug'atdan o'chiramiz.
+fn prune_english_artifacts(words: &mut HashSet<String>, reject: &HashSet<String>) {
+    for word in reject {
+        let converted = to_new_alphabet(word);
+        if converted != *word {
+            words.remove(&converted);
+        }
     }
 }
 
@@ -709,5 +821,59 @@ mod tests {
             }
         }
         assert_eq!(screen, "Özbek");
+    }
+
+    #[test]
+    fn english_word_with_apostrophe_is_reverted() {
+        let mut e = Engine::new();
+        e.lexicon = Some(lexicon());
+        // "o'clock" → darhol "öclock" chiqadi, probel bosilganda "o'clock".
+        let mut screen = apply("o'clock ", &mut e);
+        assert_eq!(screen, "o'clock ");
+    }
+
+    #[test]
+    fn uzbek_yo_l_is_not_reverted() {
+        // "yo'l" → "yöl" bo'lishi kerak; u inglizcha emas.
+        let mut e = Engine::new();
+        e.lexicon = Some(lexicon());
+        let screen = apply("yo'l ", &mut e);
+        assert_eq!(screen, "yöl ");
+    }
+
+    #[test]
+    fn english_word_revert_without_model() {
+        // Model yo'q — faqat aniq qoidalar. "o'clock" hali "öclock",
+        // probel bosilganda inglizcha ro'yxatdan topilib "o'clock" ga qaytadi.
+        let mut e = Engine::new();
+        let _ = apply("o'clock ", &mut e);
+        assert_eq!(apply("o'clock ", &mut e), "o'clock ");
+    }
+
+    #[test]
+    fn long_word_does_not_glue() {
+        // Eski xatos: "töğrilashining" so'zi keyin gul biriktirilardi.
+        // Endi spans to'g'ri ketadi → backspace to'g'ri ishlaydi.
+        let mut e = Engine::new();
+        e.lexicon = Some(lexicon());
+        let mut screen = apply("o'tirish ", &mut e);
+        // "o'tirish" — lug'atda yo'q; mexanik "ö'tirish" bo'ladi; inglizcha
+        // emas → o'zgartirilmaydi, faqat aniq qilib boriladi.
+        assert_eq!(screen, "ö'tirish ");
+        // Backspace bitta belgini o'chiradi (ö), so'z "otirish" emas qoladi.
+        e.backspace();
+        screen.pop();
+        for o in e.push(' ') {
+            o.apply_to(&mut screen);
+        }
+        assert!(screen.ends_with("otirish "), "backspace keyin so'z butun bo'lishi kerak");
+    }
+
+    #[test]
+    fn english_reject_without_apostrophe_still_works() {
+        // "shell" lug'at yo'q — model yo'q — hech narsa o'zgartirilmaydi.
+        let mut e = Engine::new();
+        let out = apply("shell ", &mut e);
+        assert_eq!(out, "shell ");
     }
 }
