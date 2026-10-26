@@ -361,8 +361,87 @@ mod tests {
         assert_eq!(action, Action::PassThrough);
     }
 
+    /// Resurslar (model + lug'at) bo'lsa — to'liq zanjir sinaladi.
+    /// `target/release/data` git'ga kirmaydi, shuning uchun yo'q bo'lsa
+    /// test o'tkazib yuboriladi (yangi klonda `cargo test` yashil qoladi).
+    fn state_with_resources() -> Option<DaemonState> {
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("target")
+            .join("release")
+            .join("data");
+        if !data.join("model.bin").exists() {
+            return None;
+        }
+        let mut engine = Engine::new();
+        let loaded = engine.load_resources(
+            &data.join("model.bin"),
+            &data.join("lexicon.txt"),
+            Some(&data.join("english_reject.txt")),
+            Some(&data.join("uz_UZ.aff")),
+        );
+        loaded.then(|| DaemonState::with_engine(engine))
+    }
+
     #[test]
-    fn backspace_avval_qaytaradi_keyin_oddiy_o_chiradi() {
+    fn backspace_avval_probelni_ochiradi_keyin_so_zni_qaytaradi() {
+        // Foydalanuvchi kutgan tartib: "özbek " da 1-backspace faqat probelni
+        // o'chiradi, 2-backspace so'zni "ozbek" ga qaytaradi.
+        let Some(mut s) = state_with_resources() else {
+            eprintln!("o'tkazib yuborildi: target/release/data topilmadi");
+            return;
+        };
+
+        // "ozbek " → so'z chegarasida avtomatik "özbek " bo'ladi.
+        for ch in "ozbek".chars() {
+            decide(&KeyEvent::char_down(0, ch), &mut s);
+        }
+        let space = decide(&KeyEvent::char_down(0x20, ' '), &mut s);
+        assert!(
+            matches!(space, Action::Execute(_)),
+            "so'z almashtirilishi kerak"
+        );
+
+        // 1-backspace: faqat probel (bitta belgi) o'chadi, so'z tegilmaydi.
+        match decide(&KeyEvent::special_down(vk::BACK), &mut s) {
+            Action::Execute(outs) => match &outs[0] {
+                Output::Replace {
+                    delete_before,
+                    text,
+                } => {
+                    assert_eq!(*delete_before, 1, "faqat bitta belgi o'chadi");
+                    assert!(text.is_empty(), "so'z tegilmasligi kerak");
+                }
+                other => panic!("kutilgan Replace, natija {other:?}"),
+            },
+            other => panic!("kutilgan Execute, natija {other:?}"),
+        }
+
+        // 2-backspace: so'z asl holatiga qaytadi.
+        match decide(&KeyEvent::special_down(vk::BACK), &mut s) {
+            Action::Execute(outs) => match &outs[0] {
+                Output::Replace {
+                    delete_before,
+                    text,
+                } => {
+                    assert_eq!(*delete_before, "özbek".chars().count());
+                    assert_eq!(text, "ozbek");
+                }
+                other => panic!("kutilgan Replace, natija {other:?}"),
+            },
+            other => panic!("kutilgan Execute, natija {other:?}"),
+        }
+
+        // 3-backspace: undo tugadi — oddiy o'chirish.
+        assert_eq!(
+            decide(&KeyEvent::special_down(vk::BACK), &mut s),
+            Action::PassThrough
+        );
+    }
+
+    #[test]
+    fn backspace_tahrirsiz_oddiy_o_chiradi() {
         let mut s = state();
         // Model yo'q — faqat mexanik qoida: "o'" → "ö" darhol.
         let outputs = s.engine.push('o');

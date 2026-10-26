@@ -247,8 +247,9 @@ buzilishlar kelib chiqqan.
 - **Qaror matritsasi**: har bir qoida (`o'`, `g'`, `sh`, `ch`) uchun alohida hollar:
   to'g'ri, noto'g'ri, xorijiy so'z, katta harf, apostrof variantlari.
 - **Platform seam testlari**: injected event filtrlanadi; `Ctrl`/`Alt` bilan tugma
-  konvertatsiyalanmaydi; navigatsiya tugmalari so'zni to'xtatadi; `backspace` avval undo,
-  keyin oddiy o'chirish; `Ctrl+Alt+Y` bir bosilishga bitta marta almashadi.
+  konvertatsiyalanmaydi; navigatsiya tugmalari so'zni to'xtatadi; `backspace` avval
+  so'zdan keyingi probelni (chegara belgisini) o'chiradi, keyin so'zni qaytaradi
+  (undo), keyin oddiy o'chirishga o'tadi; `Ctrl+Alt+Y` bir bosilishga bitta marta almashadi.
 - **Sifat mezoni** (olchov jo'natiladigan engine ustida): precision ≥ 98 % — yangiliklar
   korpusida, mustaqil holda o'lchanadigan (treyningdan ajratilgan) to'plamda. Recall
   kuzatuv uchun. **O'lchov qaysi kodni o'lchashi tekshiriladi** — spike o'z qarorini emas,
@@ -279,8 +280,9 @@ buzilishlar kelib chiqqan.
 - **Terminlar** `GLOSSARY.md` da.
 - **Model o'lchov natijalari** (spike): apostrof 99.50 %, `sh`/`ch` ≈100 %, 10 030 ingliz
   so'zida 0 xato; model 4.53 MiB, qaror 5 µs/so'z.
-- **Avtomatik tuzatish** kodi allaqachon ishlayapti, lekin "qaytarish" oxirgi
-  tuzatilgan holatda — qayta tekshirish talab qilinadi (spec'dagi 13-16-user story'lar).
+- **Qaytarish (undo)** ishlaydi: `o'zbek ` da 1-backspace faqat probelni o'chiradi,
+  2-backspace so'zni asl holatiga qaytaradi. T3 (#6) yopildi; sifat o'lchovi —
+  `docs/eval/2026-10-26-t4.md` (68 misol, 98% bar test sifatida).
 - **Antivirus**: `SetWindowsHookEx` + `SendInput` klavlogger imzosiga o'xshaydi; TSF
   qatlami bu muammoni yechadi, imzo esa vaqtincha yechim.
 - **Kod imzosi** uchun sertifikat — tarqatishdan oldin.

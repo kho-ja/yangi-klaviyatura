@@ -247,21 +247,35 @@ impl Engine {
 
     /// Oxirgi avtomatik tahdirni qaytarish (undo).
     ///
-    /// `backspace` orqali avtomatik to'g'rilgan so'zni foydalanuvchi
-    /// xatosini sezib, asl holatga qaytarishi mumkin. Faqat tahirdan keyin
-    /// hech narsa bosilmagan bo'lsa ishlaydi.
+    /// Foydalanuvchi avtomatik to'g'rilangan so'zni ko'rib, xato deb hisoblasa
+    /// asl holatiga qaytarishi mumkin. Tartib **tabiiy**:
+    ///
+    /// 1. So'zdan keyin chegara belgisi (probel) turgan bo'lsa — birinchi
+    ///    `backspace` faqat shu belgini o'chiradi, so'z tegilmaydi.
+    /// 2. Belgilar tugagach — keyingi `backspace` so'zni asl holatiga
+    ///    qaytaradi (undo).
+    /// 3. Undo bir marta ishlaydi: yangi belgi kiritilsa yoki qaytarilgandan
+    ///    keyin yana bosilsa — oddiy o'chirish boshlanadi.
     pub fn try_undo(&mut self) -> Option<Output> {
-        let edit = self.last_edit.take()?;
+        let mut edit = self.last_edit.take()?;
         if !edit.fresh {
             return None;
         }
-        // Ekranda so'z va uning keyingi chegara belgisi turibdi — ikkalasini
-        // ham o'chirib, asl holatini (shu chegara belgisi bilan) qaytaramiz.
-        let mut text = edit.original;
-        text.push_str(&edit.trailing);
+        // 1-qadam: probel (yoki tinish belgisi) hali o'chirilmagan.
+        // Faqat bittasini o'chiramiz va tahdirni saqlab qolamiz — keyingi
+        // backspace so'zni qaytaradi.
+        if !edit.trailing.is_empty() {
+            edit.trailing.pop();
+            self.last_edit = Some(edit);
+            return Some(Output::Replace {
+                delete_before: 1,
+                text: String::new(),
+            });
+        }
+        // 2-qadam: so'zni asl holatiga qaytaramiz.
         Some(Output::Replace {
-            delete_before: edit.updated.chars().count() + edit.trailing.chars().count(),
-            text,
+            delete_before: edit.updated.chars().count(),
+            text: edit.original,
         })
     }
 
@@ -510,31 +524,43 @@ mod tests {
     }
 
     #[test]
-    fn backspace_reverts_automatic_fix() {
+    fn backspace_first_removes_space_then_reverts_word() {
+        // Foydalanuvchi kutgan tartib: avval probel, keyin so'z.
+        // "ozbek " → avtomatik "özbek " bo'ladi.
         let mut e = Engine::new();
         e.lexicon = Some(lexicon());
-        // "ozbek " → avtomatik "özbek " bo'ladi
         let mut screen = apply("ozbek ", &mut e);
         assert_eq!(screen, "özbek ");
-        // Endi backspace — avtomatik tahrir qaytarilishi kerak.
-        let undo = e.try_undo().expect("undo mavjud bo'lishi kerak");
-        match undo {
-            Output::Replace {
-                delete_before,
-                text,
-            } => {
-                // Buyruqni ekranga qo'llab ko'ramiz — so'z asl holatga
-                // qaytishi va bo'shliq saqlanishi kerak.
-                for _ in 0..delete_before {
-                    screen.pop();
-                }
-                screen.push_str(&text);
-                assert_eq!(screen, "ozbek ", "ekran asl holatga qaytishi kerak");
-            }
-            _ => unreachable!(),
-        }
-        // Ikkinchi marta undo yo'q.
-        assert!(e.try_undo().is_none());
+
+        // 1-backspace: faqat probel o'chadi, so'z tegilmaydi.
+        let first = e.try_undo().expect("1-backspace probelni o'chirishi kerak");
+        first.apply_to(&mut screen);
+        assert_eq!(screen, "özbek", "birinchi backspace faqat probelni o'chiradi");
+
+        // 2-backspace: so'z asl holatiga qaytadi.
+        let second = e.try_undo().expect("2-backspace so'zni qaytarishi kerak");
+        second.apply_to(&mut screen);
+        assert_eq!(screen, "ozbek", "ikkinchi backspace so'zni qaytaradi");
+
+        // 3-backspace: undo tugadi.
+        assert!(e.try_undo().is_none(), "uchinchi marta undo bo'lmasligi kerak");
+    }
+
+    #[test]
+    fn backspace_removes_punctuation_before_reverting() {
+        // Tinish belgisi ham chegara: avval u o'chadi, keyin so'z qaytadi.
+        let mut e = Engine::new();
+        e.lexicon = Some(lexicon());
+        let mut screen = apply("ozbek,", &mut e);
+        assert_eq!(screen, "özbek,");
+
+        let first = e.try_undo().expect("vergul o'chishi kerak");
+        first.apply_to(&mut screen);
+        assert_eq!(screen, "özbek");
+
+        let second = e.try_undo().expect("so'z qaytishi kerak");
+        second.apply_to(&mut screen);
+        assert_eq!(screen, "ozbek");
     }
 
     #[test]
