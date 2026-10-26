@@ -6,3 +6,6 @@ target/
 # Korpuslar, model va o'lchov natijalari (katta, CC/GPL litsenziyali)
 /data
 *.bak
+
+# Eval probe natijalari (vaqtinchalik: `?` satrlar uchun)
+*.actual.tsv

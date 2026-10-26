@@ -1,0 +1,89 @@
+# T4 (#3) — sifat o'lchovi: jo'natiladigan dvigatel uchun oltin misollar.
+#
+# Format: `kirish<TAB>kutilgan`. `#` — izoh, bo'sh satrlar tashlanadi.
+# `?` — hali tasdiqlanmagan: natija `eval-quality.actual.tsv` ga yoziladi
+# (o'lchovga kirmaydi).
+#
+# Chet el so'zlarni qaytarish (masalan `o'clock`) T12 / #13 doirasida —
+# u `t12-foreign-word` branchida; bu fayl **shu yerdagi** (main) dvigatelni
+# o'lchaydi.
+#
+# 1-bo'lim: aniq mexanik qoida (o' → ö, g' → ğ) — lug'at/modeldan qat'i nazar.
+o'zbek	özbek
+O'zbek	Özbek
+O'ZBEK	ÖZBEK
+yo'l	yöl
+YO'L	YÖL
+to'g'ri	töğri
+To'g'ri	Töğri
+bo'l	böl
+so'z	söz
+g'oya	ğoya
+o'z	öz
+ko'p	köp
+o'lka	ölka
+o'rtoq	örtoq
+o'zaro	özaro
+g'alati	ğalati
+o'g'il	öğil
+bo'g'in	böğin
+yo'q	yöq
+to'qqiz	töqqiz
+o'ttiz	öttiz
+o'zbekiston	özbekiston
+O'zbekiston	Özbekiston
+#
+# 2-bo'lim: tinish belgilari va gaplar.
+o'zbek,	özbek,
+o'zbek.	özbek.
+(o'zbek)	(özbek)
+"o'zbek"	"özbek"
+Yangi o'zbek alifbosi	Yangi özbek alifbosi
+mening o'zbek tilim	mening özbek tilim
+#
+# 3-bo'lim: digraf sh/ch va apostrofsiz kiritish — model + lug'at qarori.
+shahar	şahar
+bosh	boş
+yozish	yoziş
+choy	çoy
+chiqish	çiqiş
+g'isht	ğişt
+o'qituvchi	öqituvçi
+ko'cha	köça
+o'rganish	örganiş
+O'zbekcha	Özbekça
+#
+# 4-bo'lim: apostrofsiz kiritish (model tiklaydi).
+ozbek	özbek
+ozbekiston	özbekiston
+togri	töğri
+Ozbek	Özbek
+Shahar	Şahar
+maktabda	maktabda
+#
+# 5-bo'lim: o'zgartirilmasligi kerak bo'lgan so'zlar.
+dastur	dastur
+maktab	maktab
+kitob	kitob
+rahmat	rahmat
+salom	salom
+xalq	xalq
+dunyo	dunyo
+bugun	bugun
+shell	shell
+chocolate	chocolate
+kho-ja	kho-ja
+Google	Google
+Yandex	Yandex
+don't	don't
+#
+# 6-bo'lim: gaplar.
+O'zbekiston Respublikasi mustaqil davlat	Özbekiston Respublikasi mustaqil davlat
+Men maktabga bordim	Men maktabga bordim
+Bu kitob juda qiziqarli	Bu kitob juda qiziqarli
+yaxshi ishlaydi	yaxşi işlaydi
+Bugun havo juda issiq	Bugun havo juda issiq
+O'qituvchi dars o'tdi	Öqituvçi dars ötdi
+katta shahar markazida	katta şahar markazida
+Men o'zbek tilini o'rganyapman	Men özbek tilini örganyapman
+Choy ichamiz	Çoy içamiz
