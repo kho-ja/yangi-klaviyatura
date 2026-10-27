@@ -374,12 +374,16 @@ mod tests {
         if !data.join("model.bin").exists() {
             return None;
         }
+        let suffix_path = ["suffixes.txt", "uz_UZ.aff"]
+            .iter()
+            .map(|name| data.join(name))
+            .find(|p| p.exists());
         let mut engine = Engine::new();
         let loaded = engine.load_resources(
             &data.join("model.bin"),
             &data.join("lexicon.txt"),
             Some(&data.join("english_reject.txt")),
-            Some(&data.join("uz_UZ.aff")),
+            suffix_path.as_deref(),
         );
         loaded.then(|| DaemonState::with_engine(engine))
     }

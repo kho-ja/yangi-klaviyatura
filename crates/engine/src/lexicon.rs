@@ -1,17 +1,20 @@
-//! Lug'at yuklash: yangicha-alifbo uzbek_words.txt va uz-hunspell .dic.
+//! Lug'at va suffix qoidalarini yuklash.
+//!
+//! Jo'natiladigan fayllar (`target/release/data/`):
+//! - `lexicon.txt` — korpusdan qurilgan lug'at (yangi alifbo shaklida);
+//! - `suffixes.txt` — korpusdan hisoblangan qo'shimchalar;
+//! - `english_reject.txt` — chet el so'zlari rad ro'yxati.
+//!
+//! `.aff`/`.dic` (hunspell) faqat sinov va cross-check uchun — ular GPL
+//! litsenziyali, jo'natilmaydi.
 
 use crate::normalize::normalize_apostrophes;
 use std::collections::HashSet;
 use std::path::Path;
 
 /// So'z ro'yxatini UTF-8 xavfsiz yuklaydi: har bir satr — bir so'z
-/// (yangicha-alifbo `uzbek_words.txt`, `english_reject.txt`, yoki
-/// `complete-lexicon` bilan yasalgan tugallangan lug'at).
+/// (`lexicon.txt`, `english_reject.txt` yoki boshqa bir-so'z-satr fayli).
 /// Normalizatsiya: apostrof → U+0027, kichik harf.
-///
-/// **Litsenziya eslatmasi**: `uzbek_words.txt` MIT (repo), lekin manba
-/// `anvarnarz/uzwords` litsenziyasiz → faqat spike uchun, ship-ga verbatim
-/// chiqarmaslik kerak.
 pub fn load_word_list(path: &Path) -> std::io::Result<HashSet<String>> {
     let mut set = HashSet::with_capacity(1 << 21);
     for line in crate::normalize::Lines::new(std::io::BufReader::new(
@@ -55,51 +58,73 @@ pub fn load_hunspell(path: &Path) -> std::io::Result<HashSet<String>> {
     Ok(set)
 }
 
-/// Hunspell `.aff` faylidan qo'shimcha (suffix) ro'yxatini oladi.
+/// Suffix (qo'shimcha) ro'yxatini yuklaydi.
 ///
-/// Nima uchun: apostrof so'zning **asosiga** (stem) tegishli, hosilaga emas.
-/// "togrilashining" = "to'g'rilash" + "-ining" — asos "töğrilash" lug'atda
-/// bor, lekin butun shakl "töğrilashining" ko'p kam uchraydi va lug'atda
-/// yo'q. Suffixni olib tashlab asosni tekshirish bu klassdagi xatolarni
-/// yo'q qiladi.
+/// Ikki format qo'llanadi:
 ///
-/// Format (hunspell standarti):
-/// `SFX <flag> <stripping> <suffix>[/<condition>...]`
-/// Biz faqat `<suffix>` qismini olamiz (shartlarni tekshirmaymiz).
-pub fn load_affix_suffixes(path: &Path) -> std::io::Result<Vec<String>> {
+/// 1. **Oddiy ro'yxat** — `suffixes.txt`: har satrda bitta suffix. Bu bizning
+///    korpusdan hisoblangan ro'yxat (`spike build-suffixes`), litsenziya toza
+///    va jo'natiladigan variant.
+/// 2. **Hunspell `.aff`** — `SFX <flag> <stripping> <suffix>[/<condition>]`.
+///    Faqat meros/sinov uchun (GPL litsenziyali), jo'natilmaydi.
+///
+/// Nima uchun suffix kerak: apostrof so'zning **asosiga** (stem) tegishli,
+/// hosilaga emas. "togrilashining" = "to'g'rilash" + "-ining" — asos
+/// "töğrilash" lug'atda bor, lekin butun shakl kam uchraydi. Suffixni olib
+/// tashlab asosni tekshirish shu klassdagi xatolarni yo'q qiladi.
+pub fn load_suffixes(path: &Path) -> std::io::Result<Vec<String>> {
+    let text = std::fs::read_to_string(path)?;
+    Ok(parse_suffixes(&text))
+}
+
+/// Suffix matnini tahlil qiladi — formatni avtomatik aniqlaydi.
+fn parse_suffixes(text: &str) -> Vec<String> {
+    let is_hunspell = text
+        .lines()
+        .any(|line| line.trim_start().starts_with("SFX "));
+
     let mut suffixes: Vec<String> = Vec::new();
-    for line in crate::normalize::Lines::new(std::io::BufReader::new(
-        std::fs::File::open(path)?,
-    )) {
+    for line in text.lines() {
         let line = line.trim();
-        if !line.starts_with("SFX ") {
+        if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        let mut parts = line.split_whitespace();
-        parts.next(); // "SFX"
-        parts.next(); // flag
-        parts.next(); // stripping
-        let Some(suffix_field) = parts.next() else {
-            continue;
+        let suffix = if is_hunspell {
+            if !line.starts_with("SFX ") {
+                continue;
+            }
+            let mut parts = line.split_whitespace();
+            parts.next(); // "SFX"
+            parts.next(); // flag
+            parts.next(); // stripping
+            let Some(field) = parts.next() else {
+                continue;
+            };
+            // "ning/abc" → "ning"
+            field.split('/').next().unwrap_or(field).to_string()
+        } else {
+            line.to_string()
         };
-        // "ning/abc" → "ning" (shartsiz holda ham o'zi yetarli)
-        let suffix = suffix_field.split('/').next().unwrap_or(suffix_field);
-        if suffix.is_empty() {
+        if suffix.is_empty() || suffixes.iter().any(|s| s == &suffix) {
             continue;
         }
-        if !suffixes.iter().any(|s| s == suffix) {
-            suffixes.push(suffix.to_string());
-        }
+        suffixes.push(suffix);
     }
-    // Uzunidan qisqaga — uzun suffiks avval tekshiriladi.
-    suffixes.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
-    Ok(suffixes)
+
+    // Uzunidan qisqaga — uzun suffix avval tekshiriladi.
+    suffixes.sort_by(|a, b| {
+        b.chars()
+            .count()
+            .cmp(&a.chars().count())
+            .then_with(|| a.cmp(b))
+    });
+    suffixes
 }
 
 /// Suffix bilan qisqartirilgan shakllarni ham topadigan lug'at.
 pub struct WordList {
     pub words: HashSet<String>,
-    /// Hunspell affix qoidalaridan olingan qo'shimchilar.
+    /// Korpusdan hisoblangan qo'shimchalar (`suffixes.txt`).
     pub suffixes: Vec<String>,
 }
 
@@ -136,5 +161,28 @@ mod tests {
         let word = word.split('/').next().unwrap();
         let w = normalize_apostrophes(word);
         assert_eq!(w, "o'zbek");
+    }
+
+    #[test]
+    fn plain_suffix_list_is_parsed() {
+        // Bizning format: har satrda bitta suffix, izohlar `#` bilan.
+        let text = "lar\nning\n# izoh\nlar\n";
+        let suffixes = parse_suffixes(text);
+        assert_eq!(suffixes, vec!["ning".to_string(), "lar".to_string()]);
+    }
+
+    #[test]
+    fn hunspell_suffixes_are_parsed() {
+        let text = "SFX A 0 ning/ABC\nSFX B 0 lar\n";
+        let suffixes = parse_suffixes(text);
+        assert_eq!(suffixes, vec!["ning".to_string(), "lar".to_string()]);
+    }
+
+    #[test]
+    fn contains_form_strips_suffix_to_known_stem() {
+        let words: HashSet<String> = ["töğrilash".to_string()].into_iter().collect();
+        let list = WordList::new(words, vec!["ining".to_string()]);
+        assert!(list.contains_form("töğrilashining"));
+        assert!(!list.contains_form("boshqashining"));
     }
 }

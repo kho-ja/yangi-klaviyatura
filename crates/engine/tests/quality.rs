@@ -41,13 +41,18 @@ fn quality_bar_98_percent() {
     let text = std::fs::read_to_string(&cases_path)
         .unwrap_or_else(|e| panic!("{}: {e}", cases_path.display()));
 
+    let suffix_path = ["suffixes.txt", "uz_UZ.aff"]
+        .iter()
+        .map(|name| dir.join(name))
+        .find(|p| p.exists());
+
     let mut engine = Engine::new();
     assert!(
         engine.load_resources(
             &dir.join("model.bin"),
             &dir.join("lexicon.txt"),
             Some(&dir.join("english_reject.txt")),
-            Some(&dir.join("uz_UZ.aff")),
+            suffix_path.as_deref(),
         ),
         "resurslar yuklanmadi: {}",
         dir.display()

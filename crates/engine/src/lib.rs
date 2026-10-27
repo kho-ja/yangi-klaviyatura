@@ -149,15 +149,16 @@ impl Engine {
     /// Model va lug'atni yuklash (yo'qlari bo'lsa `false` — faqat aniq
     /// qoidalar bilan ishlayveradi).
     ///
-    /// `affix_path` — hunspell `.aff` fayli (suffix qoidalari). Berilsa,
-    /// hosila shakllar ham tanib olinadi ("töğrilashining" → asos
-    /// "töğrilash" lug'atda ✓).
+    /// `suffix_path` — qo'shimchalar ro'yxati: odatda `suffixes.txt`
+    /// (korpusdan hisoblangan), meros sifatida hunspell `.aff` ham qabul
+    /// qilinadi. Berilsa, hosila shakllar ham tanib olinadi
+    /// ("töğrilashining" → asos "töğrilash" lug'atda ✓).
     pub fn load_resources(
         &mut self,
         model_path: &std::path::Path,
         lexicon_path: &std::path::Path,
         reject_path: Option<&std::path::Path>,
-        affix_path: Option<&std::path::Path>,
+        suffix_path: Option<&std::path::Path>,
     ) -> bool {
         let Ok(model) = NgramModel::load(model_path) else {
             return false;
@@ -170,8 +171,8 @@ impl Engine {
                 self.reject = r;
             }
         }
-        let suffixes = match affix_path {
-            Some(ap) if ap.exists() => lexicon::load_affix_suffixes(ap).unwrap_or_default(),
+        let suffixes = match suffix_path {
+            Some(sp) if sp.exists() => lexicon::load_suffixes(sp).unwrap_or_default(),
             _ => Vec::new(),
         };
         self.model = Some(model);

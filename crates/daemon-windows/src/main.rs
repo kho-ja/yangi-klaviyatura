@@ -49,9 +49,10 @@ fn main() {
         .find(|p| p.exists())
         .unwrap_or_else(|| data_dir.join("lexicon.txt"));
     let reject_path = data_dir.join("english_reject.txt");
-    // Hunspell affix qoidalari — hosila shakllarni tanib olish uchun
-    // ("töğrilashining" → asos "töğrilash" lug'atda ✓).
-    let affix_path = ["uz_UZ.aff", "affixes.txt"]
+    // Qo'shimchalar: jo'natiladigan `suffixes.txt` (korpusdan hisoblangan,
+    // litsenziya toza) ustuvor. `uz_UZ.aff` — faqat eski/dev ma'lumotlari
+    // uchun zaxira (GPL, jo'natilmaydi).
+    let suffix_path = ["suffixes.txt", "affixes.txt", "uz_UZ.aff"]
         .iter()
         .map(|n| data_dir.join(n))
         .find(|p| p.exists())
@@ -65,7 +66,7 @@ fn main() {
         } else {
             None
         },
-        affix_path.as_deref(),
+        suffix_path.as_deref(),
     );
 
     // --- O'z-o'zini tekshirish rejimi (hook'siz) ---

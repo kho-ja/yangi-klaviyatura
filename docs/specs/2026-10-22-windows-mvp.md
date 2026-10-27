@@ -202,14 +202,18 @@ Windows uchun fon dasturi (daemon), u:
 
 ### Ma'lumot va litsenziya
 
-- **Lug'at korpusdan quriladi** (O'zbekcha Vikipediya + yangiliklar), chastota chegarasi
-  bilan; bu CC BY-SA 4.0 hosilasi — atribut qo'shiladi. Tayyor lug'atdagi iflos
-  kiruvchilar (masalan `oziz`) shu sababdan chiqib ketadi.
-- **Suffix qoidalari** GPL-3.0 (hunspell `.aff`) faylidan emas, **korporusdan o'zimiz
-  hisoblaymiz** — shunda GPL majburiyati yo'q. Faqat statistik sifatida ishlatiladi
-  (so'z oxiridagi tez-tez uchraydigan qismlar).
+- **Lug'at korpusdan quriladi** (O'zbekcha Vikipediya + yangiliklar), chastota ≥ 5
+  (`spike build-lexicon` → `lexicon.txt`, 428 368 so'z); bu CC BY-SA 4.0 hosilasi —
+  atribut qo'shiladi. Tayyor lug'atdagi iflos kiruvchilar (masalan `oziz`) shu sababdan
+  chiqib ketadi; eski yozuv qoldiqlari (`o'`, `g'`) lug'atda uchramaydi.
+- **Suffix qoidalari** GPL-3.0 (hunspell `.aff`) faylidan emas, **korpusdan o'zimiz
+  hisoblaymiz** (`spike build-suffixes` → `suffixes.txt`, 250 qo'shimcha) — shunda GPL
+  majburiyati yo'q. Faqat statistika ishlatiladi: lug'atdagi so'zlarning asos + qo'shimcha
+  bo'linishlari.
 - **Model** (bigram chastotalari) korpusdan o'qitilgan; CC BY-SA hosilasi sifatida
   hujjatlangan.
+- Manbalar, litsenziya, atribut matni va takrorlanuvchi qurish qadamlari: `docs/data.md`.
+  Jo'natilmaydi: `uz_UZ.aff`/`.dic` (GPL), litsenziyasiz `uzbek_words.txt`.
 
 ### Ishonch va tarqatish
 

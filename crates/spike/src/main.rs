@@ -55,9 +55,10 @@ fn main() {
         Some("audit-prefix") => cmd_audit_prefix(&args[2..]),
         Some("lex-query") => cmd_lex_query(&args[2..]),
         Some("build-lexicon") => cmd_build_lexicon(&args[2..]),
+        Some("build-suffixes") => cmd_build_suffixes(&args[2..]),
         _ => {
             eprintln!(
-                "usage:\n  spike train --words <txt|gz> --out <model.bin> [--min-uni N] [--min-bi N] [--max-words N]\n  spike complete-lexicon --in <uzbek_words.txt> --out <completed.txt> [--reject <list.txt>] [--stats <path>]\n  spike eval --model <model.bin> --eval <txt|gz> --lexicon <uzbek_words.txt> --hunspell <uz_UZ.dic> [--gold-lexicon <completed.txt>] [--reject <list.txt>] [--uncovered-types <tsv>] [--max-tokens N] [--stride N] [--report <path>]"
+                "usage:\n  spike train --words <txt|gz> --out <model.bin> [--min-uni N] [--min-bi N] [--max-words N]\n  spike complete-lexicon --in <uzbek_words.txt> --out <completed.txt> [--reject <list.txt>] [--stats <path>]\n  spike build-lexicon --corpus <a.txt.gz,b.txt> --out <lexicon.txt> [--min-count N] [--reject <list.txt>]\n  spike build-suffixes --lexicon <lexicon.txt> --out <suffixes.txt> [--min-stems N] [--min-len N] [--max-len N] [--limit N]\n  spike eval --model <model.bin> --eval <txt|gz> --lexicon <uzbek_words.txt> --hunspell <uz_UZ.dic> [--gold-lexicon <completed.txt>] [--reject <list.txt>] [--uncovered-types <tsv>] [--max-tokens N] [--stride N] [--report <path>]"
             );
             std::process::exit(2);
         }
@@ -650,6 +651,83 @@ fn cmd_build_lexicon(args: &[String]) {
     println!("- chiqarilgan shakllar: {}", kept.len());
     println!("- minimal chastota: {}", min_count);
     println!("- fayl: `{}` — {} bayt", out_path.display(), size);
+}
+
+// -------------------------------------------------------- build-suffixes --
+
+/// Korpus lug'atidan suffix (qo'shimcha) ro'yxatini hisoblaydi.
+///
+/// Nima uchun: hosila shakl ("töğrilashining") lug'atda to'liq kam uchraydi,
+/// lekin asosi ("töğrilash") bor. Suffixni olib tashlab asosni tekshirish
+/// shu klassdagi xatolarni yo'q qiladi. Ilgari bu ro'yxat GPL litsenziyali
+/// `uz_UZ.aff` dan olinardi — endi o'z lug'atimizdan hisoblanadi, ya'ni
+/// jo'natiladigan fayl litsenziya toza.
+///
+/// Usul: har bir so'z uchun bo'linish nuqtalari sinaladi; chap qism (asos)
+/// lug'atda bo'lsa, o'ng qism suffix deb sanaladi. Turli asoslar soni
+/// `--min-stems` dan ko'p bo'lsa — bu haqiqiy qo'shimcha, tasodifiy bo'lak
+/// emas.
+///
+/// Chiqish: har satrda bitta suffix (uzunidan qisqasiga saralanadi).
+fn cmd_build_suffixes(args: &[String]) {
+    let lexicon_path = PathBuf::from(req(args, "--lexicon"));
+    let out_path = PathBuf::from(req(args, "--out"));
+    let min_stems: usize = num(args, "--min-stems", 40usize);
+    let min_len: usize = num(args, "--min-len", 2usize);
+    let max_len: usize = num(args, "--max-len", 8usize);
+    let limit: usize = num(args, "--limit", 250usize);
+
+    let words = lexicon::load_word_list(&lexicon_path).expect("load lexicon");
+    eprintln!(
+        "build-suffixes: {} so'z, uzunlik {min_len}..={max_len}, min_stems={min_stems}",
+        words.len()
+    );
+
+    // suffix → u bilan qurilgan har xil asoslar soni.
+    let mut counts: HashMap<String, usize> = HashMap::new();
+    for word in &words {
+        let chars: Vec<char> = word.chars().collect();
+        let n = chars.len();
+        // Asos kamida 4 harf bo'lsin — qisqa bo'laklar tasodifiy mos keladi.
+        if n < 4 + min_len {
+            continue;
+        }
+        for len in min_len..=max_len.min(n - 4) {
+            let split = n - len;
+            let stem: String = chars[..split].iter().collect();
+            if !words.contains(&stem) {
+                continue;
+            }
+            let suffix: String = chars[split..].iter().collect();
+            *counts.entry(suffix).or_insert(0) += 1;
+        }
+    }
+
+    let mut kept: Vec<(String, usize)> = counts
+        .into_iter()
+        .filter(|(_, count)| *count >= min_stems)
+        .collect();
+    kept.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    kept.truncate(limit);
+
+    let mut out = String::with_capacity(kept.len() * 8);
+    for (suffix, _) in &kept {
+        out.push_str(suffix);
+        out.push('\n');
+    }
+    std::fs::write(&out_path, &out).expect("write suffixes");
+
+    println!("## Korpusdan suffix ro'yxati\n");
+    println!("- lug'at: `{}` ({} so'z)", lexicon_path.display(), words.len());
+    println!("- minimal asoslar soni: {min_stems}");
+    println!("- suffixlar: {}", kept.len());
+    println!("- fayl: `{}` — {} bayt", out_path.display(), out.len());
+    println!("\nEng ko'p uchraydigan 20 tasi:\n");
+    println!("| suffix | asoslar |");
+    println!("|---|---|");
+    for (suffix, count) in kept.iter().take(20) {
+        println!("| `{suffix}` | {count} |");
+    }
 }
 
 // ------------------------------------------------------------------- eval --
