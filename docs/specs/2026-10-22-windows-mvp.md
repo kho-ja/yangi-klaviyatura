@@ -220,6 +220,11 @@ Windows uchun fon dasturi (daemon), u:
 - **Tray (T7)**: ikonka vosita yoqilganida oddiy, o'chirilganida ogohlantirish ko'rinishida
   yangilanadi. O'ng tugma menyusi o'zbekcha: model qatlamini yoqish/o'chirish va `Chiqish`.
   `Chiqish` hook hamda tray ikonkasini tartibli to'xtatadi.
+- **O'rnatish (T8)**: `scripts/install-windows.ps1` administrator talab qilmasdan exe va
+  `data/`ni `%LOCALAPPDATA%\YangiKlaviyatura`ga nusxalaydi hamda HKCU `Run` autostart
+  yozuvini yaratadi. `scripts/uninstall-windows.ps1` daemon, Run yozuvi, fayllar va
+  `%APPDATA%` sozlamalarini tozalaydi. `--pasport` versiya/tuzilishni ko'rsatadi;
+  to'liq yo'riqnoma: `docs/install-windows.md`.
 
 ### Ishonch va tarqatish
 

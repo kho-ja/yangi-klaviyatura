@@ -26,6 +26,13 @@ use yangi_klaviyatura_engine::Engine;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|arg| arg == "--version" || arg == "--pasport") {
+        println!("Yangi O'zbek Klaviaturasi");
+        println!("versiya: {}", env!("CARGO_PKG_VERSION"));
+        println!("tuzilish: {}-{}", std::env::consts::OS, std::env::consts::ARCH);
+        println!("litsenziya: {}", env!("CARGO_PKG_LICENSE"));
+        return;
+    }
     let debug = args.iter().any(|a| a == "--debug");
 
     // Boshlang'ich katalog: exe yonidagi `data/` — model va lug'at shu yerda.
