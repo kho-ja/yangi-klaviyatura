@@ -35,6 +35,36 @@ pub enum Output {
     Replace { delete_before: usize, text: String },
 }
 
+/// T9: C++/TSF qobig'i uchun UTF-16 C-ABI ko'prigi.
+///
+/// Qaytgan qiymat — NULsiz kerakli UTF-16 birliklar soni. Buffer berilmasa
+/// yoki kichik bo'lsa yozilmaydi; qobiq avval uzunlikni so'raydi, so'ng aniq
+/// buffer ajratadi. Bu faqat aniq mexanik qoidalar (`o'` → `ö`, `g'` → `ğ`).
+#[no_mangle]
+pub unsafe extern "C" fn yangi_klaviyatura_core_process_utf16(
+    input: *const u16,
+    input_len: usize,
+    output: *mut u16,
+    output_capacity: usize,
+) -> usize {
+    if input.is_null() && input_len != 0 {
+        return 0;
+    }
+    let units = if input_len == 0 {
+        &[]
+    } else {
+        // SAFETY: qobiq `input_len` ta UTF-16 birlik beradi.
+        unsafe { std::slice::from_raw_parts(input, input_len) }
+    };
+    let converted = process(&String::from_utf16_lossy(units));
+    let encoded: Vec<u16> = converted.encode_utf16().collect();
+    if !output.is_null() && output_capacity >= encoded.len() {
+        // SAFETY: capacity tekshiruvi butun natija sig'ishini kafolatlaydi.
+        unsafe { std::ptr::copy_nonoverlapping(encoded.as_ptr(), output, encoded.len()) };
+    }
+    encoded.len()
+}
+
 impl Output {
     /// Buyruqni ekran matniga qo'llaydi.
     ///
@@ -152,7 +182,21 @@ fn with_tutuq(ch: char) -> Option<char> {
 
 #[cfg(test)]
 mod tests {
-    use super::process;
+    use super::{process, yangi_klaviyatura_core_process_utf16};
+
+    #[test]
+    fn c_abi_utf16_bridge_uses_the_same_mechanical_rules() {
+        let input: Vec<u16> = "o'g'il".encode_utf16().collect();
+        let needed = unsafe {
+            yangi_klaviyatura_core_process_utf16(input.as_ptr(), input.len(), std::ptr::null_mut(), 0)
+        };
+        let mut output = vec![0u16; needed];
+        let written = unsafe {
+            yangi_klaviyatura_core_process_utf16(input.as_ptr(), input.len(), output.as_mut_ptr(), output.len())
+        };
+        assert_eq!(written, needed);
+        assert_eq!(String::from_utf16(&output).unwrap(), "öğil");
+    }
 
     #[test]
     fn o_with_tutuq_becomes_o_diaeresis() {

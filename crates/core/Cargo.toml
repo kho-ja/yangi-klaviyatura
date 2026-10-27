@@ -5,4 +5,9 @@ edition.workspace = true
 license.workspace = true
 description = "Yangi o'zbek alifbosi uchun konvertatsiya yadrosi — aniq qoidalar qatlami"
 
+[lib]
+# T9: C++ TSF qobig'i Rust qoidalarini static library orqali chaqiradi.
+# `rlib` hozirgi Rust workspace bog'liqliklari uchun qoladi.
+crate-type = ["rlib", "staticlib"]
+
 [dependencies]
