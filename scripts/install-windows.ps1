@@ -6,7 +6,9 @@
 # `%LOCALAPPDATA%` va HKCU ishlatilgani sababli administrator kerak emas.
 [CmdletBinding()]
 param(
-    [string]$Source = (Join-Path $PSScriptRoot '..\target\release'),
+    # Release ZIP ichidan ishlatilsa exe skriptning yonida bo'ladi; repo ichidan
+    # ishlatilsa odatdagi target/release olinadi.
+    [string]$Source = $(if (Test-Path (Join-Path $PSScriptRoot 'yangi-klaviyatura-windows.exe')) { $PSScriptRoot } else { Join-Path $PSScriptRoot '..\target\release' }),
     [switch]$NoStart
 )
 
