@@ -17,6 +17,10 @@ use yangi_klaviyatura_engine::Engine;
 /// Ataylab yoziladi, shunda bu modul Windows API'siga bog'liq bo'lmaydi
 /// va hamma platformada bir xil ishlaydi.
 pub mod vk {
+    pub const A: u32 = 0x41;
+    pub const Q: u32 = 0x51;
+    pub const V: u32 = 0x56;
+    pub const X: u32 = 0x58;
     pub const BACK: u32 = 0x08;
     pub const END: u32 = 0x23;
     pub const HOME: u32 = 0x24;
@@ -27,6 +31,16 @@ pub mod vk {
     pub const DELETE: u32 = 0x2E;
     /// Y — yoqish/o'chirish kombinatsiyasining tugmasi (Ctrl+Alt+Y).
     pub const Y: u32 = 0x59;
+}
+
+/// Shift bilan bosilganda to'g'ridan-to'g'ri yoziladigan yangi harf.
+///
+/// Bu zaxira yo'l `sh`/`ch` so'z chegarasidagi avtomatik qarordan mustaqil:
+/// tugma yutiladi, Unicode harf yuboriladi va engine so'z holati tozalanadi.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FallbackKey {
+    pub vk: u32,
+    pub output: char,
 }
 
 /// Klaviatura hodisasi — platformaga bog'liq bo'lmagan ko'rinish.
@@ -112,6 +126,8 @@ pub struct DaemonState {
     pub engine: Engine,
     /// Vosita yoqilganmi.
     pub enabled: bool,
+    /// T6: foydalanuvchi sozlagan Shift+harf → yangi harf qoidalari.
+    fallback_keys: Vec<FallbackKey>,
     /// Y tugmasi bosilib turibdimi — bitta bosilish bitta almashuv
     /// beradi (klaviatura takrori vositani bir necha marta
     /// almashtirmasin).
@@ -129,6 +145,7 @@ impl DaemonState {
         Self {
             engine: Engine::new(),
             enabled: true,
+            fallback_keys: Vec::new(),
             y_held: false,
         }
     }
@@ -138,8 +155,15 @@ impl DaemonState {
         Self {
             engine,
             enabled: true,
+            fallback_keys: Vec::new(),
             y_held: false,
         }
+    }
+
+    /// T6 sozlamalarini biriktiradi. Takror virtual tugmalar bu yerda emas,
+    /// `settings` parserida rad qilinadi.
+    pub fn set_fallback_keys(&mut self, keys: Vec<FallbackKey>) {
+        self.fallback_keys = keys;
     }
 }
 
@@ -219,6 +243,17 @@ pub fn decide(event: &KeyEvent, state: &mut DaemonState) -> Action {
         return Action::PassThrough;
     }
 
+    // --- T6: Shift zaxira tugmasi ---
+    // Avtomatik `sh`/`ch` qoidasi bilan birga ishlamasligi uchun tugmani
+    // shu yerning o'zida yutamiz, bevosita Unicode harfni yuboramiz va
+    // so'z holatini tozalaymiz.
+    if event.shift {
+        if let Some(entry) = state.fallback_keys.iter().find(|entry| entry.vk == event.vk) {
+            state.engine.reset_word();
+            return Action::Execute(vec![Output::Insert(entry.output.to_string())]);
+        }
+    }
+
     let Some(ch) = event.ch else {
         return Action::PassThrough;
     };
@@ -295,6 +330,45 @@ mod tests {
         let mut ev = KeyEvent::char_down(0x41, 'a');
         ev.alt = true;
         assert_eq!(decide(&ev, &mut s), Action::PassThrough);
+    }
+
+    #[test]
+    fn shift_zaxira_tugmasi_belgini_tog_ridan_tog_ri_yozadi() {
+        let mut s = state();
+        s.set_fallback_keys(vec![FallbackKey {
+            vk: vk::X,
+            output: 'ş',
+        }]);
+        let event = KeyEvent::char_down(vk::X, 'X').with_modifiers(false, false, true);
+        assert_eq!(
+            decide(&event, &mut s),
+            Action::Execute(vec![Output::Insert("ş".to_string())])
+        );
+    }
+
+    #[test]
+    fn shift_zaxira_tugmasi_ctrl_yoki_alt_bilan_ishlamaydi() {
+        let mut s = state();
+        s.set_fallback_keys(vec![FallbackKey {
+            vk: vk::X,
+            output: 'ş',
+        }]);
+        let ctrl = KeyEvent::char_down(vk::X, 'X').with_modifiers(true, false, true);
+        let alt = KeyEvent::char_down(vk::X, 'X').with_modifiers(false, true, true);
+        assert_eq!(decide(&ctrl, &mut s), Action::PassThrough);
+        assert_eq!(decide(&alt, &mut s), Action::PassThrough);
+    }
+
+    #[test]
+    fn shift_zaxira_tugmasi_ochirilganda_ishlamaydi() {
+        let mut s = state();
+        s.enabled = false;
+        s.set_fallback_keys(vec![FallbackKey {
+            vk: vk::X,
+            output: 'ş',
+        }]);
+        let event = KeyEvent::char_down(vk::X, 'X').with_modifiers(false, false, true);
+        assert_eq!(decide(&event, &mut s), Action::PassThrough);
     }
 
     #[test]

@@ -214,6 +214,9 @@ Windows uchun fon dasturi (daemon), u:
   hujjatlangan.
 - Manbalar, litsenziya, atribut matni va takrorlanuvchi qurish qadamlari: `docs/data.md`.
   Jo'natilmaydi: `uz_UZ.aff`/`.dic` (GPL), litsenziyasiz `uzbek_words.txt`.
+- **Zaxira yozish (T6)**: `Shift+X` → `ş`, `Shift+V` → `ç`; `%APPDATA%\YangiKlaviyatura\settings.txt`
+  orqali `Shift+A..Z` → `ö/ğ/ş/ç` qilib o'zgartiriladi. Ctrl/Alt bilan ishlamaydi va
+  avtomatik so'z-chegarasi qoidasi bilan bir hodisada to'qnashmaydi (ADR-0007).
 
 ### Ishonch va tarqatish
 

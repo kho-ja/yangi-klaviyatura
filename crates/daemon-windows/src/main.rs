@@ -18,6 +18,7 @@ mod guard;
 mod hook;
 mod inject;
 mod layout;
+mod settings;
 
 use action::DaemonState;
 use yangi_klaviyatura_engine::Engine;
@@ -140,6 +141,16 @@ fn main() {
 
     // Holat platforma qatlamiga beriladi — u qaror qabul qilmaydi, faqat
     // `action::decide` ni chaqiradi.
-    let state = DaemonState::with_engine(engine);
+    let settings = settings::Settings::load();
+    println!(
+        "[yangi-klaviyatura] zaxira Shift-tugmalar: {} (sozlama: {})",
+        settings.fallback_keys.len(),
+        settings.path.display()
+    );
+    for warning in &settings.warnings {
+        eprintln!("[yangi-klaviyatura] sozlama ogohlantirishi: {warning}");
+    }
+    let mut state = DaemonState::with_engine(engine);
+    state.set_fallback_keys(settings.fallback_keys);
     hook::run(state); // bloklaydi (message loop)
 }
