@@ -225,6 +225,9 @@ Windows uchun fon dasturi (daemon), u:
   yozuvini yaratadi. `scripts/uninstall-windows.ps1` daemon, Run yozuvi, fayllar va
   `%APPDATA%` sozlamalarini tozalaydi. `--pasport` versiya/tuzilishni ko'rsatadi;
   to'liq yo'riqnoma: `docs/install-windows.md`.
+- **Imzo (T10)**: EXE pasporti va SHA-256/timestamp/Authenticode tekshiruvli
+  `scripts/sign-windows.ps1` tayyor. Ishlab chiqarish sertifikati, publisher reputatsiyasi va
+  AV false-positive arizalari infratuzilma ishi; yo'riqnoma/shablon: `docs/signing-windows.md`.
 
 ### Ishonch va tarqatish
 
