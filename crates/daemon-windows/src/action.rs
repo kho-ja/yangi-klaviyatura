@@ -18,9 +18,6 @@ use yangi_klaviyatura_engine::Engine;
 /// va hamma platformada bir xil ishlaydi.
 pub mod vk {
     pub const A: u32 = 0x41;
-    pub const Q: u32 = 0x51;
-    pub const V: u32 = 0x56;
-    pub const X: u32 = 0x58;
     pub const BACK: u32 = 0x08;
     pub const END: u32 = 0x23;
     pub const HOME: u32 = 0x24;
@@ -336,10 +333,10 @@ mod tests {
     fn shift_zaxira_tugmasi_belgini_tog_ridan_tog_ri_yozadi() {
         let mut s = state();
         s.set_fallback_keys(vec![FallbackKey {
-            vk: vk::X,
+            vk: 0x58,
             output: 'ş',
         }]);
-        let event = KeyEvent::char_down(vk::X, 'X').with_modifiers(false, false, true);
+        let event = KeyEvent::char_down(0x58, 'X').with_modifiers(false, false, true);
         assert_eq!(
             decide(&event, &mut s),
             Action::Execute(vec![Output::Insert("ş".to_string())])
@@ -350,11 +347,11 @@ mod tests {
     fn shift_zaxira_tugmasi_ctrl_yoki_alt_bilan_ishlamaydi() {
         let mut s = state();
         s.set_fallback_keys(vec![FallbackKey {
-            vk: vk::X,
+            vk: 0x58,
             output: 'ş',
         }]);
-        let ctrl = KeyEvent::char_down(vk::X, 'X').with_modifiers(true, false, true);
-        let alt = KeyEvent::char_down(vk::X, 'X').with_modifiers(false, true, true);
+        let ctrl = KeyEvent::char_down(0x58, 'X').with_modifiers(true, false, true);
+        let alt = KeyEvent::char_down(0x58, 'X').with_modifiers(false, true, true);
         assert_eq!(decide(&ctrl, &mut s), Action::PassThrough);
         assert_eq!(decide(&alt, &mut s), Action::PassThrough);
     }
@@ -364,10 +361,10 @@ mod tests {
         let mut s = state();
         s.enabled = false;
         s.set_fallback_keys(vec![FallbackKey {
-            vk: vk::X,
+            vk: 0x58,
             output: 'ş',
         }]);
-        let event = KeyEvent::char_down(vk::X, 'X').with_modifiers(false, false, true);
+        let event = KeyEvent::char_down(0x58, 'X').with_modifiers(false, false, true);
         assert_eq!(decide(&event, &mut s), Action::PassThrough);
     }
 

@@ -19,6 +19,7 @@ mod hook;
 mod inject;
 mod layout;
 mod settings;
+mod tray;
 
 use action::DaemonState;
 use yangi_klaviyatura_engine::Engine;

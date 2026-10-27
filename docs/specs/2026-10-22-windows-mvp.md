@@ -217,6 +217,9 @@ Windows uchun fon dasturi (daemon), u:
 - **Zaxira yozish (T6)**: `Shift+X` → `ş`, `Shift+V` → `ç`; `%APPDATA%\YangiKlaviyatura\settings.txt`
   orqali `Shift+A..Z` → `ö/ğ/ş/ç` qilib o'zgartiriladi. Ctrl/Alt bilan ishlamaydi va
   avtomatik so'z-chegarasi qoidasi bilan bir hodisada to'qnashmaydi (ADR-0007).
+- **Tray (T7)**: ikonka vosita yoqilganida oddiy, o'chirilganida ogohlantirish ko'rinishida
+  yangilanadi. O'ng tugma menyusi o'zbekcha: model qatlamini yoqish/o'chirish va `Chiqish`.
+  `Chiqish` hook hamda tray ikonkasini tartibli to'xtatadi.
 
 ### Ishonch va tarqatish
 

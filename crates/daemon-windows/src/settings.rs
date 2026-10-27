@@ -108,14 +108,14 @@ mod tests {
         let (keys, warnings) = parse("Shift+Q=ö\nShift+W=ğ\nShift+X=ş\nShift+V=ç\n");
         assert!(warnings.is_empty());
         assert_eq!(keys.len(), 4);
-        assert_eq!(keys[0], FallbackKey { vk: vk::Q, output: 'ö' });
-        assert_eq!(keys[3], FallbackKey { vk: vk::V, output: 'ç' });
+        assert_eq!(keys[0], FallbackKey { vk: 0x51, output: 'ö' });
+        assert_eq!(keys[3], FallbackKey { vk: 0x56, output: 'ç' });
     }
 
     #[test]
     fn invalid_or_duplicate_entries_are_rejected() {
         let (keys, warnings) = parse("Shift+X=ş\nShift+X=ç\nAlt+V=ç\nShift+1=ö\n");
-        assert_eq!(keys, vec![FallbackKey { vk: vk::X, output: 'ş' }]);
+        assert_eq!(keys, vec![FallbackKey { vk: 0x58, output: 'ş' }]);
         assert_eq!(warnings.len(), 3);
     }
 }
