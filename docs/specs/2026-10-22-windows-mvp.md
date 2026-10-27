@@ -228,6 +228,10 @@ Windows uchun fon dasturi (daemon), u:
 - **Imzo (T10)**: EXE pasporti va SHA-256/timestamp/Authenticode tekshiruvli
   `scripts/sign-windows.ps1` tayyor. Ishlab chiqarish sertifikati, publisher reputatsiyasi va
   AV false-positive arizalari infratuzilma ishi; yo'riqnoma/shablon: `docs/signing-windows.md`.
+- **Avtomatik bosh harf (T11)**: `%APPDATA%\YangiKlaviyatura\settings.txt` ichidagi
+  `auto_capitalize=true` rejimni yoqadi. Standart `false`; yoqilganda faqat boshlang'ich va
+  `.`, `!`, `?`, newline'dan keyingi so'z katta qilinadi. Alohida integration test yoqilgan
+  rejimda ham oltin misollarni tekshiradi.
 
 ### Ishonch va tarqatish
 

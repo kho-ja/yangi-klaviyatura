@@ -159,6 +159,7 @@ fn main() {
         eprintln!("[yangi-klaviyatura] sozlama ogohlantirishi: {warning}");
     }
     let mut state = DaemonState::with_engine(engine);
+    state.engine.set_auto_capitalize(settings.auto_capitalize);
     state.set_fallback_keys(settings.fallback_keys);
     hook::run(state); // bloklaydi (message loop)
 }

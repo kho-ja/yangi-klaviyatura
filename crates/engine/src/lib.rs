@@ -83,6 +83,10 @@ pub struct Engine {
     prev_word_id: Option<u32>,
     /// Model qatlami yoqilganmi.
     model_enabled: bool,
+    /// T11: gap boshini avtomatik katta qilish (standart: o'chiq).
+    auto_capitalize: bool,
+    /// Keyingi so'z gap boshidami.
+    sentence_start: bool,
     /// Oxirgi avtomatik tahrir — `backspace` bilan qaytarish uchun.
     last_edit: Option<Edit>,
 }
@@ -106,6 +110,8 @@ impl Engine {
             word: WordState::default(),
             prev_word_id: None,
             model_enabled: true,
+            auto_capitalize: false,
+            sentence_start: true,
             last_edit: None,
         }
     }
@@ -135,6 +141,12 @@ impl Engine {
 
     pub fn model_enabled(&self) -> bool {
         self.model_enabled
+    }
+
+    /// T11: gap boshidagi so'zni katta harf qilishni yoqadi/o'chiradi.
+    /// Standart o'chiq — foydalanuvchining odatiy yozishiga tegilmaydi.
+    pub fn set_auto_capitalize(&mut self, enabled: bool) {
+        self.auto_capitalize = enabled;
     }
 
     /// Yuklangan lug'at haqida ma'lumot (diagnostika uchun):
@@ -207,6 +219,11 @@ impl Engine {
             }
             for o in self.rules.push(ch) {
                 out.push(o);
+            }
+            // Keyingi so'z faqat gapni tugatadigan belgidan keyin bosh harf
+            // rejimiga o'tadi. Probel/vergul gap boshini o'zgartirmaydi.
+            if matches!(ch, '.' | '!' | '?' | '\n') {
+                self.sentence_start = true;
             }
         }
         out
@@ -312,15 +329,23 @@ impl Engine {
         let raw = std::mem::take(&mut self.word.raw);
         let emitted = std::mem::take(&mut self.word.emitted);
 
-        let chosen = self.decide(&raw)?;
+        // Model qarori bo'lmasa ham T11 katta harfni qo'llashi mumkin.
+        let mut chosen = self.decide(&raw).unwrap_or_else(|| emitted.clone());
         // Model qarori faqat kichik harfli shaklni qaytaradi — kirishdagi
         // katta-kichik harflarni tiklaymiz ("O'zbek" → "Özbek").
-        let chosen = match_capitalization(&raw, &chosen);
+        chosen = match_capitalization(&raw, &chosen);
+        if self.auto_capitalize && self.sentence_start {
+            chosen = uppercase_first(&chosen);
+        }
 
         self.prev_word_id = self
             .model
             .as_ref()
             .and_then(|m| m.id(&chosen.to_lowercase()));
+
+        // So'z yakunlandi. Agar undan keyin `.`, `!`, `?` yoki newline
+        // bo'lsa `push` bu holatni yana true qiladi.
+        self.sentence_start = false;
 
         if chosen == emitted {
             None
@@ -454,6 +479,15 @@ fn match_capitalization(raw: &str, result: &str) -> String {
     }
 }
 
+/// Birinchi Unicode belgi uchun katta variantni qaytaradi.
+fn uppercase_first(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -512,6 +546,29 @@ mod tests {
         // So'z boshidagi katta harf qarorni buzmasligi kerak.
         let out = apply("Ozbek Shahar ", &mut e);
         assert_eq!(out, "Özbek Şahar ");
+    }
+
+    #[test]
+    fn auto_capitalize_is_off_by_default() {
+        let mut e = Engine::new();
+        e.lexicon = Some(lexicon());
+        assert_eq!(apply("ozbek ", &mut e), "özbek ");
+    }
+
+    #[test]
+    fn auto_capitalize_only_changes_sentence_starts() {
+        let mut e = Engine::new();
+        e.lexicon = Some(lexicon());
+        e.set_auto_capitalize(true);
+        // Dastlabki so'z va `.` dan keyingi so'z katta, gap o'rtasi kichik.
+        assert_eq!(apply("ozbek shahar. ozbek ", &mut e), "Özbek şahar. Özbek ");
+    }
+
+    #[test]
+    fn auto_capitalize_works_without_model_for_mechanical_rules() {
+        let mut e = Engine::new();
+        e.set_auto_capitalize(true);
+        assert_eq!(apply("o'zbek ", &mut e), "Özbek ");
     }
 
     #[test]

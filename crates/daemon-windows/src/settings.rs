@@ -9,12 +9,13 @@ use std::path::PathBuf;
 
 use crate::action::{FallbackKey, vk};
 
-const DEFAULT: &str = "# Yangi O'zbek Klaviaturasi — zaxira tugmalar (T6)\n# Format: Shift+<harf>=<belgi>\n# Qo'llab-quvvatlanadigan belgilar: ö, ğ, ş, ç.\n# Ctrl yoki Alt bilan birga bu qoida ishlamaydi.\n# Standartlar katta harf yozishni buzmasligi uchun kam ishlatiladigan tugmalarda.\nShift+X=ş\nShift+V=ç\n";
+const DEFAULT: &str = "# Yangi O'zbek Klaviaturasi sozlamalari\n# Avtomatik gap boshi katta harfi (T11); standart o'chiq.\nauto_capitalize=false\n\n# Zaxira tugmalar (T6). Format: Shift+<harf>=<belgi>\n# Qo'llab-quvvatlanadigan belgilar: ö, ğ, ş, ç.\n# Ctrl yoki Alt bilan birga bu qoida ishlamaydi.\n# Standartlar katta harf yozishni buzmasligi uchun kam ishlatiladigan tugmalarda.\nShift+X=ş\nShift+V=ç\n";
 
 /// Diskdan o'qiladigan zaxira tugma sozlamalari.
 #[derive(Debug, Clone)]
 pub struct Settings {
     pub fallback_keys: Vec<FallbackKey>,
+    pub auto_capitalize: bool,
     pub path: PathBuf,
     /// Fayl noto'g'ri bo'lsa foydalanuvchiga ko'rsatish uchun ogohlantirishlar.
     pub warnings: Vec<String>,
@@ -33,9 +34,10 @@ impl Settings {
                 DEFAULT.to_string()
             }
         };
-        let (fallback_keys, warnings) = parse(&text);
+        let (fallback_keys, auto_capitalize, warnings) = parse(&text);
         Self {
             fallback_keys,
+            auto_capitalize,
             path,
             warnings,
         }
@@ -50,8 +52,9 @@ fn settings_path() -> PathBuf {
         .join("settings.txt")
 }
 
-fn parse(text: &str) -> (Vec<FallbackKey>, Vec<String>) {
+fn parse(text: &str) -> (Vec<FallbackKey>, bool, Vec<String>) {
     let mut keys = Vec::new();
+    let mut auto_capitalize = false;
     let mut warnings = Vec::new();
     for (number, raw) in text.lines().enumerate() {
         let line = raw.trim();
@@ -64,6 +67,14 @@ fn parse(text: &str) -> (Vec<FallbackKey>, Vec<String>) {
         };
         let combo = combo.trim();
         let value = value.trim();
+        if combo == "auto_capitalize" {
+            match value {
+                "true" => auto_capitalize = true,
+                "false" => auto_capitalize = false,
+                _ => warnings.push(format!("{}-qator: auto_capitalize true yoki false", number + 1)),
+            }
+            continue;
+        }
         let Some(key) = combo.strip_prefix("Shift+") else {
             warnings.push(format!("{}-qator: faqat Shift+<harf> mumkin", number + 1));
             continue;
@@ -87,7 +98,7 @@ fn parse(text: &str) -> (Vec<FallbackKey>, Vec<String>) {
         }
         keys.push(FallbackKey { vk, output });
     }
-    (keys, warnings)
+    (keys, auto_capitalize, warnings)
 }
 
 fn letter_vk(key: &str) -> Option<u32> {
@@ -105,8 +116,9 @@ mod tests {
 
     #[test]
     fn parses_configurable_shift_keys() {
-        let (keys, warnings) = parse("Shift+Q=ö\nShift+W=ğ\nShift+X=ş\nShift+V=ç\n");
+        let (keys, auto, warnings) = parse("auto_capitalize=true\nShift+Q=ö\nShift+W=ğ\nShift+X=ş\nShift+V=ç\n");
         assert!(warnings.is_empty());
+        assert!(auto);
         assert_eq!(keys.len(), 4);
         assert_eq!(keys[0], FallbackKey { vk: 0x51, output: 'ö' });
         assert_eq!(keys[3], FallbackKey { vk: 0x56, output: 'ç' });
@@ -114,8 +126,9 @@ mod tests {
 
     #[test]
     fn invalid_or_duplicate_entries_are_rejected() {
-        let (keys, warnings) = parse("Shift+X=ş\nShift+X=ç\nAlt+V=ç\nShift+1=ö\n");
+        let (keys, auto, warnings) = parse("auto_capitalize=maybe\nShift+X=ş\nShift+X=ç\nAlt+V=ç\nShift+1=ö\n");
         assert_eq!(keys, vec![FallbackKey { vk: 0x58, output: 'ş' }]);
-        assert_eq!(warnings.len(), 3);
+        assert!(!auto);
+        assert_eq!(warnings.len(), 4);
     }
 }

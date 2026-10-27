@@ -102,3 +102,31 @@ fn quality_bar_98_percent() {
         failures.join("\n")
     );
 }
+
+/// T11: ixtiyoriy rejim yoqilganda ham alohida oltin misollar o'lchanadi.
+#[test]
+fn auto_capitalize_quality() {
+    let Some(dir) = data_dir() else { return };
+    let suffix_path = ["suffixes.txt", "uz_UZ.aff"]
+        .iter().map(|name| dir.join(name)).find(|p| p.exists());
+    let mut engine = Engine::new();
+    assert!(engine.load_resources(
+        &dir.join("model.bin"), &dir.join("lexicon.txt"),
+        Some(&dir.join("english_reject.txt")), suffix_path.as_deref(),
+    ));
+    engine.set_auto_capitalize(true);
+
+    let cases = [
+        ("ozbek shahar. ozbek ", "Özbek şahar. Özbek "),
+        ("o'zbek tili! yaxshi ", "Özbek tili! Yaxshi "),
+    ];
+    for (input, expected) in cases {
+        let mut screen = String::new();
+        for ch in input.chars() {
+            for output in engine.push(ch) { output.apply_to(&mut screen); }
+        }
+        for output in engine.flush() { output.apply_to(&mut screen); }
+        assert_eq!(screen, expected, "kirish: {input:?}");
+        engine.reset_word();
+    }
+}
