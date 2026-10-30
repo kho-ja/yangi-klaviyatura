@@ -118,7 +118,7 @@ fn auto_capitalize_quality() {
 
     let cases = [
         ("ozbek shahar. ozbek ", "Özbek şahar. Özbek "),
-        ("o'zbek tili! yaxshi ", "Özbek tili! Yaxshi "),
+        ("o'zbek tili! yaxshi ", "Özbek tili! Yaxşi "),
     ];
     for (input, expected) in cases {
         let mut screen = String::new();

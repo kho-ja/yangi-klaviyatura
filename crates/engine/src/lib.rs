@@ -261,6 +261,7 @@ impl Engine {
         self.mark_stale();
         self.rules.reset();
         self.word = WordState::default();
+        self.sentence_start = true;
     }
 
     /// Oxirgi avtomatik tahdirni qaytarish (undo).
