@@ -3,6 +3,10 @@
 target/
 **/target/
 
+# Release ZIP (katta binary, project ma'lumoti emas)
+/release/
+release/
+
 # Korpuslar, model va o'lchov natijalari (katta, CC/GPL litsenziyali)
 /data
 *.bak
