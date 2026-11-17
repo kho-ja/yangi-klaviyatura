@@ -5,7 +5,19 @@
 `O'zbek (Yangi)` Windows'ning Win+Space til ro'yxatida ko'rinadigan COM Text
 Service bo'ladi. Qobiq **C++**da, til qoidalari esa Rust'da qoladi.
 
-## Tayyor qism: Rust ↔ C++ ko'prigi
+## Tayyor qism: Rust ↔ C++ ABI smoke build
+
+`native/tsf/build.ps1` Rust yadrosini `x86_64-pc-windows-msvc` uchun quradi,
+MSVC bilan wrapper DLLni linklaydi va eksportni runtime test qiladi:
+
+```powershell
+pwsh -NoProfile -ExecutionPolicy Bypass -File native/tsf/build.ps1
+```
+
+Test `o'g'il` matnining UTF-16 ABI orqali `öğil` bo'lishini tekshiradi.
+Natija `out-msvc/Release/` ichida qoladi. Bu **faqat ABI smoke test**: DLL
+TSF COM service emas, profil ro'yxatdan o'tkazmaydi va klaviatura sifatida
+sinab bo'lmaydi.
 
 `include/yangi_klaviyatura_core.h` Rust `staticlib` eksportini beradi:
 
@@ -17,7 +29,8 @@ yangi_klaviyatura_core_process_utf16(in, in_len, out.data(), out.size());
 ```
 
 Bu funksiya aynan Rust `core::process`ni chaqiradi (`o'→ö`, `g'→ğ`); C++ qobig'i
-qoidalarni takrorlamaydi. Rust test bu ABI va `o'g'il→öğil` natijasini tekshiradi.
+qoidalarni takrorlamaydi. Rust unit test hamda DLLni chaqiradigan C++ runtime test
+`o'g'il→öğil` natijasini tekshiradi.
 
 ## Qolgan native qobiq
 
@@ -29,9 +42,10 @@ Microsoft TSF bo'yicha DLL quyidagilarni implement qilishi kerak:
 4. `ITfInputProcessorProfiles::Register` va `AddLanguageProfile` orqali `O'zbek (Yangi)`
    profilini ro'yxatdan o'tkazadi; uninstall `RemoveLanguageProfile` + `Unregister` qiladi.
 
-Bu COM DLL Windows SDK + MSVC talab qiladi. Joriy muhitda Visual Studio/Windows SDK
-topilmadi, shuning uchun noto'g'ri yoki sinovdan o'tmagan DLL chiqarmaymiz. Hook daemon
-T9 tugamaguncha ishchi zaxira bo'lib qoladi.
+Haqiqiy COM DLL Windows SDK + MSVC talab qiladi. Toolchain hozir o'rnatilgan,
+ammo COM service hali implement qilinmagan. To'liq build, profil install/uninstall
+va Win+Space interaktiv sinovlarisiz uni tarqatmaymiz. Hook daemon ishchi zaxira
+bo'lib qoladi.
 
 ## Manba
 

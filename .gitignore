@@ -7,6 +7,10 @@ target/
 /release/
 release/
 
+# Native TSF build output
+/native/tsf/out/
+/native/tsf/out-*/
+
 # Korpuslar, model va o'lchov natijalari (katta, CC/GPL litsenziyali)
 /data
 *.bak
