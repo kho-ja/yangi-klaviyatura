@@ -14,3 +14,5 @@ We need system-wide conversion while typing on Windows, macOS and Linux (includi
 - macOS needs Accessibility (TCC) permission; Linux needs one-time evdev/uinput access (udev rule).
 - On Windows, input cannot be injected into elevated (admin) apps from a medium-integrity process without `uiAccess`.
 - Native layout shells (TSF/IME/IBus) remain a future option (ADR-worthy when started); the conversion core must stay UI-free so it can be reused there.
+
+_Amended by [ADR-0009](0009-ship-tsf-text-service.md): on Windows we **will** appear in the OS language picker via a TSF text service; the daemon stays as fallback. Linux/macOS remain picker-less per the original decision._
