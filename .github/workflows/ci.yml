@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --workspace
+      - run: git diff --check
+
+  native-tsf:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - name: Build Rust core
+        run: cargo build --release -p yangi-klaviyatura-core --target x86_64-pc-windows-msvc
+      - name: Configure + build TSF
+        shell: pwsh
+        run: |
+          $rustLib = "target/x86_64-pc-windows-msvc/release/yangi_klaviyatura_core.lib"
+          cmake -S native/tsf -B native/tsf/out-msvc -DRUST_CORE_LIB="$rustLib" -G "Visual Studio 17 2022" -A x64
+          cmake --build native/tsf/out-msvc --config Release

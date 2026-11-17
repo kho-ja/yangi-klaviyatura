@@ -19,6 +19,7 @@
 
 - Hujjat izohlari (`///`, `//!`) — **o'zbek tilida**, loyiha tilida.
   Izoh **NIMA** uchun emas, **NEGA** uchun yoziladi.
+  (C++/native qatlami: izohlar inglizcha bo'lishi mumkin, lekin NEGA uchun.)
 - Funksiya va o'zgaruvchi nomlari o'zbekcha yoki inglizcha — bir tilli
   bo'lishi shart emas, lekin bir modul ichida **izchil** bo'lishi kerak.
 - `unsafe` faqat platforma krate'larida. Hook yo'lida `panic!` va

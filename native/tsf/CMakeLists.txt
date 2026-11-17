@@ -21,6 +21,8 @@ target_compile_features(yangi_klaviyatura_tsf PRIVATE cxx_std_17)
 target_compile_definitions(yangi_klaviyatura_tsf PRIVATE UNICODE _UNICODE)
 target_link_libraries(yangi_klaviyatura_tsf PRIVATE ole32 advapi32)
 
+# Smoke target: links the Rust core static lib. Keep this link block
+# immediately after add_library so it is not lost when editing targets.
 target_link_libraries(yangi_klaviyatura_tsf_smoke PRIVATE
   "${RUST_CORE_LIB}"
   advapi32
