@@ -122,6 +122,21 @@ extern "C" HRESULT __stdcall DllRegisterServer() {
     const wchar_t* threading = L"Apartment";
     RegSetValueExW(hKey, L"ThreadingModel", 0, REG_SZ, (const BYTE*)threading, (DWORD)((wcslen(threading) + 1) * sizeof(wchar_t)));
     RegCloseKey(hKey);
+
+    // Register the TSF language profile (per-user via COM, Uzbek 0x0443).
+    HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    BOOL coInit = SUCCEEDED(hr);
+    ITfInputProcessorProfiles* profiles = nullptr;
+    hr = CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+                          IID_ITfInputProcessorProfiles, (void**)&profiles);
+    if (SUCCEEDED(hr) && profiles) {
+        profiles->Register(CLSID_YangiKlaviyaturaTSF);
+        profiles->AddLanguageProfile(CLSID_YangiKlaviyaturaTSF, 0x0443, GUID_PROFILE_YangiKlaviyatura,
+            (WCHAR*)L"O'zbek (Yangi)", (ULONG)wcslen(L"O'zbek (Yangi)"),
+            (WCHAR*)L"", 0, 0);
+        profiles->Release();
+    }
+    if (coInit) CoUninitialize();
     return S_OK;
 }
 
