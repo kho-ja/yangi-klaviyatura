@@ -8,6 +8,7 @@ static const CLSID CLSID_YangiKlaviyaturaTSF =
 // {B2C3D4E5-F6A7-8901-BCDE-F12345678901}
 static const GUID GUID_PROFILE_YangiKlaviyatura =
     {0xb2c3d4e5, 0xf6a7, 0x8901, {0xbc, 0xde, 0xf1, 0x23, 0x45, 0x67, 0x89, 0x01}};
+static const LANGID LANGID_UZBEK = 0x0443;
 
 static HMODULE g_hModule = nullptr;
 static LONG g_cRef = 0;
@@ -125,22 +126,37 @@ extern "C" HRESULT __stdcall DllRegisterServer() {
 
     // Register the TSF language profile (per-user via COM, Uzbek 0x0443).
     HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    BOOL coInit = SUCCEEDED(hr);
+    const BOOL coInit = (hr == S_OK);
+    ITfInputProcessorProfiles* profiles = nullptr;
+    hr = CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+                          IID_ITfInputProcessorProfiles, (void**)&profiles);
+    if (FAILED(hr) || !profiles) {
+        if (coInit) CoUninitialize();
+        return FAILED(hr) ? hr : E_FAIL;
+    }
+    hr = profiles->Register(CLSID_YangiKlaviyaturaTSF);
+    if (SUCCEEDED(hr)) {
+        hr = profiles->AddLanguageProfile(CLSID_YangiKlaviyaturaTSF, LANGID_UZBEK, GUID_PROFILE_YangiKlaviyatura,
+            (WCHAR*)L"O'zbek (Yangi)", (ULONG)wcslen(L"O'zbek (Yangi)"),
+            (WCHAR*)L"", 0, 0);
+    }
+    profiles->Release();
+    if (coInit) CoUninitialize();
+    return hr;
+}
+
+extern "C" HRESULT __stdcall DllUnregisterServer() {
+    HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    const BOOL coInit = (hr == S_OK);
     ITfInputProcessorProfiles* profiles = nullptr;
     hr = CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
                           IID_ITfInputProcessorProfiles, (void**)&profiles);
     if (SUCCEEDED(hr) && profiles) {
-        profiles->Register(CLSID_YangiKlaviyaturaTSF);
-        profiles->AddLanguageProfile(CLSID_YangiKlaviyaturaTSF, 0x0443, GUID_PROFILE_YangiKlaviyatura,
-            (WCHAR*)L"O'zbek (Yangi)", (ULONG)wcslen(L"O'zbek (Yangi)"),
-            (WCHAR*)L"", 0, 0);
+        profiles->RemoveLanguageProfile(CLSID_YangiKlaviyaturaTSF, LANGID_UZBEK, GUID_PROFILE_YangiKlaviyatura);
+        profiles->Unregister(CLSID_YangiKlaviyaturaTSF);
         profiles->Release();
     }
     if (coInit) CoUninitialize();
-    return S_OK;
-}
-
-extern "C" HRESULT __stdcall DllUnregisterServer() {
     RegDeleteTreeW(HKEY_CURRENT_USER, L"CLSID\\{A1B2C3D4-E5F6-7890-ABCD-EF1234567890}");
     return S_OK;
 }
