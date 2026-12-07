@@ -18,13 +18,15 @@ if (-not $cargo) { throw 'cargo topilmadi (PATH yoki %USERPROFILE%\.cargo\bin\ca
 $cmake = (Get-Command cmake -ErrorAction SilentlyContinue).Source
 if (-not $cmake) { throw 'cmake topilmadi; Visual Studio C++ CMake tools yoki CMake o`rnating' }
 
-& $cargo build --manifest-path (Join-Path $repoRoot 'Cargo.toml') --release -p yangi-klaviyatura-core --target $Target
-if ($LASTEXITCODE -ne 0) { throw "Rust core build failed ($LASTEXITCODE)" }
+& $cargo build --manifest-path (Join-Path $repoRoot 'Cargo.toml') --release -p yangi-klaviyatura-core -p yangi-klaviyatura-engine --target $Target
+if ($LASTEXITCODE -ne 0) { throw "Rust core/engine build failed ($LASTEXITCODE)" }
 
 $rustLib = Join-Path $repoRoot "target\$Target\release\yangi_klaviyatura_core.lib"
-if (-not (Test-Path $rustLib)) { throw "Rust static library not found: $rustLib" }
+if (-not (Test-Path $rustLib)) { throw "Rust core static library not found: $rustLib" }
+$rustEngineLib = Join-Path $repoRoot "target\$Target\release\yangi_klaviyatura_engine.lib"
+if (-not (Test-Path $rustEngineLib)) { throw "Rust engine static library not found: $rustEngineLib" }
 
-$configureArgs = @('-S', $PSScriptRoot, '-B', $buildDir, "-DRUST_CORE_LIB=$rustLib")
+$configureArgs = @('-S', $PSScriptRoot, '-B', $buildDir, "-DRUST_CORE_LIB=$rustLib", "-DRUST_ENGINE_LIB=$rustEngineLib")
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
 if (Test-Path $vswhere) {
     $vsInstall = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationVersion
@@ -50,4 +52,18 @@ if (-not (Test-Path $smokeTest)) { throw "ABI smoke test executable not found: $
 & $smokeTest
 if ($LASTEXITCODE -ne 0) { throw "ABI runtime smoke test failed ($LASTEXITCODE)" }
 
-Write-Host 'ABI smoke DLL built. It is not a TSF service and must not be registered.' -ForegroundColor Green
+# Stage data/ next to the TSF DLL and grant AppContainer read+execute permissions.
+$outDir = Join-Path $buildDir $Configuration
+$srcDataDir = Join-Path $repoRoot 'target\release\data'
+if (Test-Path (Join-Path $srcDataDir 'model.bin')) {
+    $dstDataDir = Join-Path $outDir 'data'
+    New-Item -ItemType Directory -Force -Path $dstDataDir | Out-Null
+    Copy-Item -Force -Path (Join-Path $srcDataDir '*') -Destination $dstDataDir
+    & icacls $dstDataDir /grant '*S-1-15-2-1:(OI)(CI)(RX)' | Out-Null
+}
+$tsfDll = Join-Path $outDir 'yangi_klaviyatura_tsf.dll'
+if (Test-Path $tsfDll) {
+    & icacls $tsfDll /grant '*S-1-15-2-1:(RX)' | Out-Null
+}
+
+Write-Host 'TSF DLL + ABI smoke build succeeded.' -ForegroundColor Green

@@ -19,6 +19,7 @@
 //! `Replace` — oldingi belgilarni o'chirib almashtirish.
 
 pub mod candidate;
+pub mod ffi;
 pub mod lexicon;
 pub mod ngram;
 pub mod normalize;
@@ -261,6 +262,35 @@ impl Engine {
         self.mark_stale();
         self.rules.reset();
         self.word = WordState::default();
+        self.sentence_start = true;
+    }
+
+    /// So'z chegarasidagi natijani holatni o'zgartirmasdan hisoblaydi (TSF preview uchun).
+    pub fn preview_word(&self, raw: &str) -> String {
+        if raw.is_empty() {
+            return String::new();
+        }
+        let emitted = yangi_klaviyatura_core::process(raw);
+        let chosen = self.decide(raw).unwrap_or(emitted);
+        match_capitalization(raw, &chosen)
+    }
+
+    /// So'zni yakunlab, bigram kontekstini (`prev_word_id`) yangilaydi (TSF commit uchun).
+    pub fn commit_word(&mut self, raw: &str) -> String {
+        let chosen = self.preview_word(raw);
+        if !chosen.is_empty() {
+            self.prev_word_id = self
+                .model
+                .as_ref()
+                .and_then(|m| m.id(&chosen.to_lowercase()));
+            self.sentence_start = false;
+        }
+        chosen
+    }
+
+    /// Bigram kontekstini tozalaydi (fokus o'zgarganda / gap tugaganda).
+    pub fn reset_context(&mut self) {
+        self.prev_word_id = None;
         self.sentence_start = true;
     }
 

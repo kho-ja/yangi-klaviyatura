@@ -5,7 +5,7 @@
 #include <string>
 #include <vector>
 
-#include "yangi_klaviyatura_core.h"
+#include "yangi_klaviyatura_engine.h"
 
 // {A1B2C3D4-E5F6-7890-ABCD-EF1234567890}
 static const CLSID CLSID_YangiKlaviyaturaTSF =
@@ -28,21 +28,69 @@ static const wchar_t* kProfileDesc = L"O'zbek (Yangi)";
 static HMODULE g_hModule = nullptr;
 static LONG g_cRef = 0;
 
-static bool IsPendingTriggerChar(wchar_t ch) {
-    return ch == L'o' || ch == L'O' || ch == L'g' || ch == L'G';
+static bool FileExistsW(const std::wstring& path) {
+    const DWORD attrs = GetFileAttributesW(path.c_str());
+    return attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY);
 }
 
-static std::wstring ConvertWithRustCore(const std::wstring& input) {
+static std::wstring FindDataDir() {
+    wchar_t dllPath[MAX_PATH] = {};
+    if (GetModuleFileNameW(g_hModule, dllPath, MAX_PATH) == 0) {
+        return {};
+    }
+    std::wstring dir(dllPath);
+    const std::size_t slash = dir.find_last_of(L"\\/");
+    if (slash == std::wstring::npos) return {};
+    dir.resize(slash);
+
+    // 1. Check `<dll_dir>\data\model.bin` first.
+    {
+        const std::wstring candidate = dir + L"\\data";
+        if (FileExistsW(candidate + L"\\model.bin")) return candidate;
+    }
+
+    // 2. Walk up to 5 parent directories for dev layout (`target\release\data` or `data`).
+    std::wstring cur = dir;
+    for (int depth = 0; depth < 5; ++depth) {
+        const std::wstring relData = cur + L"\\target\\release\\data";
+        if (FileExistsW(relData + L"\\model.bin")) return relData;
+        const std::wstring directData = cur + L"\\data";
+        if (FileExistsW(directData + L"\\model.bin")) return directData;
+
+        const std::size_t p = cur.find_last_of(L"\\/");
+        if (p == std::wstring::npos) break;
+        cur.resize(p);
+    }
+    return {};
+}
+
+static void EnsureEngineDataInitialized() {
+    const std::wstring dataDir = FindDataDir();
+    if (!dataDir.empty()) {
+        static_assert(sizeof(wchar_t) == sizeof(std::uint16_t), "Windows wchar_t must be UTF-16");
+        yangi_engine_init_data_dir(
+            reinterpret_cast<const std::uint16_t*>(dataDir.data()),
+            dataDir.size());
+    }
+}
+
+static bool IsWordChar(wchar_t ch) {
+    return yangi_engine_is_word_char(static_cast<std::uint16_t>(ch)) != 0;
+}
+
+using EngineUtf16Fn = std::size_t (*)(const std::uint16_t*, std::size_t, std::uint16_t*, std::size_t);
+
+static std::wstring CallEngineUtf16(EngineUtf16Fn fn, const std::wstring& input) {
     if (input.empty()) return {};
     static_assert(sizeof(wchar_t) == sizeof(std::uint16_t), "Windows wchar_t must be UTF-16");
-    const std::size_t needed = yangi_klaviyatura_core_process_utf16(
+    const std::size_t needed = fn(
         reinterpret_cast<const std::uint16_t*>(input.data()),
         input.size(),
         nullptr,
         0);
     if (needed == 0) return {};
     std::wstring output(needed, L'\0');
-    const std::size_t written = yangi_klaviyatura_core_process_utf16(
+    const std::size_t written = fn(
         reinterpret_cast<const std::uint16_t*>(input.data()),
         input.size(),
         reinterpret_cast<std::uint16_t*>(&output[0]),
@@ -51,13 +99,27 @@ static std::wstring ConvertWithRustCore(const std::wstring& input) {
     return output;
 }
 
+static std::wstring ConvertLive(const std::wstring& raw) {
+    return CallEngineUtf16(yangi_engine_convert_live_utf16, raw);
+}
+
+static std::wstring PreviewWord(const std::wstring& raw) {
+    return CallEngineUtf16(yangi_engine_preview_word_utf16, raw);
+}
+
+static std::wstring CommitWord(const std::wstring& raw) {
+    return CallEngineUtf16(yangi_engine_commit_word_utf16, raw);
+}
+
+static bool HasModifierKeyDown() {
+    return (GetKeyState(VK_CONTROL) & 0x8000) ||
+           (GetKeyState(VK_MENU) & 0x8000) ||
+           (GetKeyState(VK_LWIN) & 0x8000) ||
+           (GetKeyState(VK_RWIN) & 0x8000);
+}
+
 static bool TranslateKeyToChar(WPARAM wParam, LPARAM lParam, wchar_t* outChar) {
-    if ((GetKeyState(VK_CONTROL) & 0x8000) ||
-        (GetKeyState(VK_MENU) & 0x8000) ||
-        (GetKeyState(VK_LWIN) & 0x8000) ||
-        (GetKeyState(VK_RWIN) & 0x8000)) {
-        return false;
-    }
+    if (HasModifierKeyDown()) return false;
     BYTE keyState[256] = {};
     if (!GetKeyboardState(keyState)) return false;
     const UINT scanCode = static_cast<UINT>((lParam >> 16) & 0xFF);
@@ -81,17 +143,15 @@ static bool TranslateKeyToChar(WPARAM wParam, LPARAM lParam, wchar_t* outChar) {
 class YangiTextService;
 
 enum class EditAction {
-    StartPending,      // Start composition with a new trigger char (o/O/g/G)
-    CommitAndReplace,  // Replace composition text with converted text and end composition
-    CommitAndStartNew, // End current composition as-is and start a new one with next trigger char
-    BackspacePending,  // Clear composition text and end composition
-    CancelPending,     // End composition leaving existing text as-is
+    UpdateWord,    // Start composition if needed and set composition text
+    CommitAndEnd,  // Replace composition text with final text and end composition
+    CancelAndEnd,  // End composition leaving existing text as-is
 };
 
 class YangiEditSession : public ITfEditSession {
 public:
-    YangiEditSession(YangiTextService* service, ITfContext* ctx, EditAction action, wchar_t ch, std::wstring text)
-        : m_service(service), m_ctx(ctx), m_action(action), m_char(ch), m_text(std::move(text)), m_ref(1) {
+    YangiEditSession(YangiTextService* service, ITfContext* ctx, EditAction action, std::wstring text)
+        : m_service(service), m_ctx(ctx), m_action(action), m_text(std::move(text)), m_ref(1) {
         m_ctx->AddRef();
     }
     ~YangiEditSession();
@@ -119,7 +179,6 @@ private:
     YangiTextService* m_service;
     ITfContext* m_ctx;
     EditAction m_action;
-    wchar_t m_char;
     std::wstring m_text;
     LONG m_ref;
 };
@@ -133,8 +192,7 @@ public:
         : m_ref(1),
           m_tid(TF_CLIENTID_NULL),
           m_threadMgr(nullptr),
-          m_composition(nullptr),
-          m_pendingChar(0) {
+          m_composition(nullptr) {
         InterlockedIncrement(&g_cRef);
     }
 
@@ -184,6 +242,9 @@ public:
         m_threadMgr->AddRef();
         m_tid = tid;
 
+        // Lazily load model + lexicon once per process on a background thread.
+        EnsureEngineDataInitialized();
+
         ITfKeystrokeMgr* ksm = nullptr;
         if (SUCCEEDED(pThreadMgr->QueryInterface(IID_ITfKeystrokeMgr, (void**)&ksm))) {
             ksm->AdviseKeyEventSink(tid, static_cast<ITfKeyEventSink*>(this), TRUE);
@@ -194,6 +255,7 @@ public:
 
     STDMETHODIMP Deactivate() override {
         ClearCompositionState();
+        yangi_engine_reset_context();
         if (m_threadMgr) {
             ITfKeystrokeMgr* ksm = nullptr;
             if (SUCCEEDED(m_threadMgr->QueryInterface(IID_ITfKeystrokeMgr, (void**)&ksm))) {
@@ -211,6 +273,7 @@ public:
     STDMETHODIMP OnCompositionTerminated(TfEditCookie /*ecWrite*/, ITfComposition* pComposition) override {
         if (!pComposition || pComposition == m_composition) {
             ClearCompositionState();
+            yangi_engine_reset_context();
         }
         return S_OK;
     }
@@ -219,10 +282,18 @@ public:
     STDMETHODIMP OnTestKeyDown(ITfContext* /*pic*/, WPARAM wParam, LPARAM lParam, BOOL* pfEaten) override {
         if (!pfEaten) return E_INVALIDARG;
         *pfEaten = FALSE;
+        if (HasModifierKeyDown()) return S_OK;
 
-        if (HasPendingComposition()) {
+        if (!m_rawWord.empty()) {
             if (wParam == VK_BACK || wParam == VK_ESCAPE) {
                 *pfEaten = TRUE;
+                return S_OK;
+            }
+            if (wParam == VK_RETURN) {
+                // Only eat Enter if committing the word actually changes its spelling.
+                if (PreviewWord(m_rawWord) != ConvertLive(m_rawWord)) {
+                    *pfEaten = TRUE;
+                }
                 return S_OK;
             }
             wchar_t ch = 0;
@@ -233,7 +304,7 @@ public:
         }
 
         wchar_t ch = 0;
-        if (TranslateKeyToChar(wParam, lParam, &ch) && IsPendingTriggerChar(ch)) {
+        if (TranslateKeyToChar(wParam, lParam, &ch) && IsWordChar(ch)) {
             *pfEaten = TRUE;
         }
         return S_OK;
@@ -242,30 +313,50 @@ public:
     STDMETHODIMP OnKeyDown(ITfContext* pic, WPARAM wParam, LPARAM lParam, BOOL* pfEaten) override {
         if (!pfEaten) return E_INVALIDARG;
         *pfEaten = FALSE;
-        if (!pic) return S_OK;
+        if (!pic || HasModifierKeyDown()) return S_OK;
 
-        if (HasPendingComposition()) {
+        if (!m_rawWord.empty()) {
             if (wParam == VK_BACK) {
                 *pfEaten = TRUE;
-                RequestAction(pic, EditAction::BackspacePending, 0, L"");
+                m_rawWord.pop_back();
+                if (m_rawWord.empty()) {
+                    RequestAction(pic, EditAction::CommitAndEnd, L"");
+                } else {
+                    RequestAction(pic, EditAction::UpdateWord, ConvertLive(m_rawWord));
+                }
                 return S_OK;
             }
             if (wParam == VK_ESCAPE) {
                 *pfEaten = TRUE;
-                RequestAction(pic, EditAction::CancelPending, 0, L"");
+                m_rawWord.clear();
+                yangi_engine_reset_context();
+                RequestAction(pic, EditAction::CancelAndEnd, L"");
+                return S_OK;
+            }
+            if (wParam == VK_RETURN) {
+                if (PreviewWord(m_rawWord) != ConvertLive(m_rawWord)) {
+                    *pfEaten = TRUE;
+                    std::wstring committed = CommitWord(m_rawWord);
+                    m_rawWord.clear();
+                    yangi_engine_reset_context();
+                    RequestAction(pic, EditAction::CommitAndEnd, std::move(committed));
+                }
                 return S_OK;
             }
             wchar_t ch = 0;
             if (TranslateKeyToChar(wParam, lParam, &ch)) {
                 *pfEaten = TRUE;
-                if (IsPendingTriggerChar(ch)) {
-                    RequestAction(pic, EditAction::CommitAndStartNew, ch, std::wstring(1, ch));
+                if (IsWordChar(ch)) {
+                    m_rawWord.push_back(ch);
+                    RequestAction(pic, EditAction::UpdateWord, ConvertLive(m_rawWord));
                 } else {
-                    std::wstring pair;
-                    pair.push_back(m_pendingChar);
-                    pair.push_back(ch);
-                    std::wstring converted = ConvertWithRustCore(pair);
-                    RequestAction(pic, EditAction::CommitAndReplace, 0, std::move(converted));
+                    std::wstring committed = CommitWord(m_rawWord);
+                    m_rawWord.clear();
+                    committed.push_back(ch);
+                    if (ch == L'.' || ch == L'!' || ch == L'?') {
+                        yangi_engine_reset_context();
+                    }
+                    RequestAction(pic, EditAction::CommitAndEnd, std::move(committed));
                 }
                 return S_OK;
             }
@@ -273,9 +364,10 @@ public:
         }
 
         wchar_t ch = 0;
-        if (TranslateKeyToChar(wParam, lParam, &ch) && IsPendingTriggerChar(ch)) {
+        if (TranslateKeyToChar(wParam, lParam, &ch) && IsWordChar(ch)) {
             *pfEaten = TRUE;
-            RequestAction(pic, EditAction::StartPending, ch, std::wstring(1, ch));
+            m_rawWord.assign(1, ch);
+            RequestAction(pic, EditAction::UpdateWord, ConvertLive(m_rawWord));
         }
         return S_OK;
     }
@@ -293,6 +385,7 @@ public:
     STDMETHODIMP OnSetFocus(BOOL fForeground) override {
         if (!fForeground) {
             ClearCompositionState();
+            yangi_engine_reset_context();
         }
         return S_OK;
     }
@@ -302,34 +395,25 @@ public:
         return S_OK;
     }
 
-    void ExecuteEditAction(ITfContext* ctx, TfEditCookie ec, EditAction action, wchar_t ch, const std::wstring& text) {
+    void ExecuteEditAction(ITfContext* ctx, TfEditCookie ec, EditAction action, const std::wstring& text) {
         switch (action) {
-            case EditAction::StartPending:
-                StartCompositionWithText(ctx, ec, ch, text);
+            case EditAction::UpdateWord:
+                if (m_composition) {
+                    UpdateCompositionText(ctx, ec, text);
+                } else {
+                    StartCompositionWithText(ctx, ec, text);
+                }
                 break;
 
-            case EditAction::CommitAndReplace:
+            case EditAction::CommitAndEnd:
                 if (m_composition) {
                     ReplaceCompositionAndEnd(ctx, ec, text);
-                } else {
+                } else if (!text.empty()) {
                     InsertTextDirectly(ctx, ec, text);
                 }
                 break;
 
-            case EditAction::CommitAndStartNew:
-                if (m_composition) {
-                    EndCompositionAtCaret(ctx, ec);
-                }
-                StartCompositionWithText(ctx, ec, ch, text);
-                break;
-
-            case EditAction::BackspacePending:
-                if (m_composition) {
-                    ReplaceCompositionAndEnd(ctx, ec, L"");
-                }
-                break;
-
-            case EditAction::CancelPending:
+            case EditAction::CancelAndEnd:
                 if (m_composition) {
                     EndCompositionAtCaret(ctx, ec);
                 }
@@ -338,21 +422,17 @@ public:
     }
 
 private:
-    bool HasPendingComposition() const {
-        return m_composition != nullptr && m_pendingChar != 0;
-    }
-
     void ClearCompositionState() {
         if (m_composition) {
             m_composition->Release();
             m_composition = nullptr;
         }
-        m_pendingChar = 0;
+        m_rawWord.clear();
     }
 
-    void RequestAction(ITfContext* pic, EditAction action, wchar_t ch, std::wstring text) {
+    void RequestAction(ITfContext* pic, EditAction action, std::wstring text) {
         AddRef();
-        YangiEditSession* es = new YangiEditSession(this, pic, action, ch, std::move(text));
+        YangiEditSession* es = new YangiEditSession(this, pic, action, std::move(text));
         HRESULT hrSession = S_OK;
         pic->RequestEditSession(m_tid, es, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE, &hrSession);
         es->Release();
@@ -380,9 +460,7 @@ private:
         }
     }
 
-    void StartCompositionWithText(ITfContext* ctx, TfEditCookie ec, wchar_t ch, const std::wstring& text) {
-        ClearCompositionState();
-
+    void StartCompositionWithText(ITfContext* ctx, TfEditCookie ec, const std::wstring& text) {
         ITfInsertAtSelection* ias = nullptr;
         ITfContextComposition* cc = nullptr;
         if (FAILED(ctx->QueryInterface(IID_ITfInsertAtSelection, (void**)&ias)) || !ias) {
@@ -400,11 +478,10 @@ private:
                 insertRange->SetText(ec, 0, text.c_str(), static_cast<LONG>(text.size()));
                 MoveSelectionToRangeEnd(ctx, ec, insertRange);
                 m_composition = comp;
-                m_pendingChar = ch;
             } else {
-                // Fallback if host refuses composition: just insert the character directly.
                 insertRange->SetText(ec, 0, text.c_str(), static_cast<LONG>(text.size()));
                 MoveSelectionToRangeEnd(ctx, ec, insertRange);
+                m_rawWord.clear();
             }
             insertRange->Release();
         }
@@ -413,10 +490,18 @@ private:
         ias->Release();
     }
 
+    void UpdateCompositionText(ITfContext* ctx, TfEditCookie ec, const std::wstring& text) {
+        ITfRange* range = nullptr;
+        if (SUCCEEDED(m_composition->GetRange(&range)) && range) {
+            range->SetText(ec, 0, text.c_str(), static_cast<LONG>(text.size()));
+            MoveSelectionToRangeEnd(ctx, ec, range);
+            range->Release();
+        }
+    }
+
     void ReplaceCompositionAndEnd(ITfContext* ctx, TfEditCookie ec, const std::wstring& text) {
         ITfComposition* comp = m_composition;
         m_composition = nullptr;
-        m_pendingChar = 0;
 
         ITfRange* range = nullptr;
         if (SUCCEEDED(comp->GetRange(&range)) && range) {
@@ -431,7 +516,6 @@ private:
     void EndCompositionAtCaret(ITfContext* ctx, TfEditCookie ec) {
         ITfComposition* comp = m_composition;
         m_composition = nullptr;
-        m_pendingChar = 0;
 
         ITfRange* range = nullptr;
         if (SUCCEEDED(comp->GetRange(&range)) && range) {
@@ -446,7 +530,7 @@ private:
     TfClientId m_tid;
     ITfThreadMgr* m_threadMgr;
     ITfComposition* m_composition;
-    wchar_t m_pendingChar;
+    std::wstring m_rawWord;
 };
 
 YangiEditSession::~YangiEditSession() {
@@ -455,7 +539,7 @@ YangiEditSession::~YangiEditSession() {
 }
 
 STDMETHODIMP YangiEditSession::DoEditSession(TfEditCookie ec) {
-    m_service->ExecuteEditAction(m_ctx, ec, m_action, m_char, m_text);
+    m_service->ExecuteEditAction(m_ctx, ec, m_action, m_text);
     return S_OK;
 }
 
@@ -506,7 +590,6 @@ static const GUID kSupportCategories[] = {
 };
 
 static HRESULT RegisterComServer() {
-    // Clean up any legacy wrong HKCU\CLSID entry from earlier prototypes.
     wchar_t legacyPath[128];
     StringCchPrintfW(legacyPath, 128, L"CLSID\\%s", kClsidString);
     RegDeleteTreeW(HKEY_CURRENT_USER, legacyPath);

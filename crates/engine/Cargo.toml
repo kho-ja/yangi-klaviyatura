@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 description = "Konvertatsiya yadrosi: aniq qoidalar + so'z chegarasidagi kichik model"
 
+[lib]
+crate-type = ["rlib", "staticlib"]
+
 [dependencies]
 yangi-klaviyatura-core = { path = "../core" }
 flate2 = "1"

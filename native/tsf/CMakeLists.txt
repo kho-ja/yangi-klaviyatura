@@ -16,11 +16,14 @@ target_link_libraries(yangi_klaviyatura_tsf_abi_test PRIVATE yangi_klaviyatura_t
 if(NOT DEFINED RUST_CORE_LIB OR NOT EXISTS "${RUST_CORE_LIB}")
   message(FATAL_ERROR "Set RUST_CORE_LIB to the built Rust core .lib")
 endif()
+if(NOT DEFINED RUST_ENGINE_LIB OR NOT EXISTS "${RUST_ENGINE_LIB}")
+  message(FATAL_ERROR "Set RUST_ENGINE_LIB to the built Rust engine .lib")
+endif()
 add_library(yangi_klaviyatura_tsf SHARED tsf_text_service.cpp)
 target_compile_features(yangi_klaviyatura_tsf PRIVATE cxx_std_17)
 target_compile_definitions(yangi_klaviyatura_tsf PRIVATE UNICODE _UNICODE)
 target_include_directories(yangi_klaviyatura_tsf PRIVATE include)
-target_link_libraries(yangi_klaviyatura_tsf PRIVATE ole32 uuid advapi32 "${RUST_CORE_LIB}" bcrypt iphlpapi kernel32 ntdll userenv user32 ws2_32)
+target_link_libraries(yangi_klaviyatura_tsf PRIVATE ole32 uuid advapi32 "${RUST_ENGINE_LIB}" bcrypt iphlpapi kernel32 ntdll userenv user32 ws2_32)
 
 # Smoke target: links the Rust core static lib. Keep this link block
 # immediately after add_library so it is not lost when editing targets.
