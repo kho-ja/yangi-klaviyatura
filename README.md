@@ -19,12 +19,12 @@ Yoqib-o'chirish: **`Ctrl+Alt+Y`** yoki tray ikonkasi (ikkalasi, config'da o'zgar
 
 | Qism | Holat |
 |---|---|
-| Core: aniq qoidalar (`o'`→`ö`, `g'`→`ğ`) | ✅ `crates/core` — 8/8 test |
-| Model: lug'at + bigram, so'z chegarasida | ✅ baholandi — **precision 99.97%**, 4.53 MiB, 5.3 µs/so'z |
-| Windows daemon (hook) | 🚧 `crates/daemon-windows` — build toza, sinash kutilmoqda |
+| Core: aniq qoidalar (`o'`→`ö`, `g'`→`ğ`) | ✅ `crates/core` — testlangan |
+| Model: lug'at + bigram, so'z chegarasida | ✅ `crates/engine` — **precision 99.97%**, 4.53 MiB, 5.3 µs/so'z |
+| Windows TSF klaviatura (`Win+Space → O'zbek (Yangi)`) | ✅ `native/tsf` — to'liq model + lug'at + `sh`/`ch` + Backspace undo |
+| Windows daemon (hook, zaxira) | ✅ `crates/daemon-windows` |
 | Linux (evdev, Wayland) | ⏳ |
 | macOS (CGEventTap) | ⏳ |
-| Tray + sozlamalar | ⏳ |
 | Android / iOS | ⏳ (2027+) |
 
 Model baholash natijalari: [`docs/research/spike-results.md`](docs/research/spike-results.md) —
@@ -36,9 +36,11 @@ uchala vazifa ham ≥98% precision chegarasini o'tdi.
 yangi-klaviyatura/
 ├── crates/
 │   ├── core/             ← aniq qoidalar (o'→ö, g'→ğ) — OS'siz, hamma platforma uchun
-│   ├── engine/           ← yadro + model: so'z chegarasida to'g'rilash
+│   ├── engine/           ← yadro + model + C-ABI: so'z chegarasida to'g'rilash
 │   ├── spike/            ← offline model baholash (spike, throwaway)
-│   └── daemon-windows/   ← Windows hook qatlami (WH_KEYBOARD_LL)
+│   └── daemon-windows/   ← Windows hook qatlami (WH_KEYBOARD_LL, zaxira)
+├── native/tsf/           ← Windows 11 TSF text service (`O'zbek (Yangi)`)
+├── scripts/              ← Windows TSF va daemon o'rnatish/o'chirish skriptlari
 ├── data/                 ← korpuslar va model (git'da yo'q)
 ├── GLOSSARY.md           ← loyiha terminlari
 └── docs/
@@ -52,11 +54,18 @@ yangi-klaviyatura/
 # testlar
 cargo test
 
+# Windows TSF klaviaturasini build + o'rnatish (Admin / sudo kerak)
+pwsh -NoProfile -ExecutionPolicy Bypass -File native/tsf/build.ps1
+sudo pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/install-tsf.ps1
+
+# O'chirish
+sudo pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/uninstall-tsf.ps1
+
 # model bilan tekshirish (hook'siz, terminalda)
 cargo build
 .\target\debug\yangi-klaviyatura-windows.exe --selftest "men ozbekistonda yashayman"
 
-# real daemon (model va lug'at data/ da bo'lishi kerak)
+# zaxira hook daemon (model va lug'at data/ da bo'lishi kerak)
 cargo run --release -p yangi-klaviyatura-windows -- --data data
 ```
 

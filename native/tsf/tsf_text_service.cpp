@@ -143,9 +143,18 @@ static bool TranslateKeyToChar(WPARAM wParam, LPARAM lParam, wchar_t* outChar) {
 class YangiTextService;
 
 enum class EditAction {
-    UpdateWord,    // Start composition if needed and set composition text
-    CommitAndEnd,  // Replace composition text with final text and end composition
-    CancelAndEnd,  // End composition leaving existing text as-is
+    UpdateWord,     // Start composition if needed and set composition text
+    CommitAndEnd,   // Replace composition text with final text and end composition
+    CancelAndEnd,   // End composition leaving existing text as-is
+    UndoTrailing,   // Delete 1 trailing boundary char before caret (step 1 of undo)
+    UndoRevertWord, // Verify text before caret matches updated word, then revert to original
+};
+
+struct UndoRecord {
+    std::wstring original;
+    std::wstring updated;
+    bool hasTrailing = false;
+    bool fresh = false;
 };
 
 class YangiEditSession : public ITfEditSession {
@@ -303,6 +312,11 @@ public:
             return S_OK;
         }
 
+        if (wParam == VK_BACK && m_lastUndo.fresh) {
+            *pfEaten = TRUE;
+            return S_OK;
+        }
+
         wchar_t ch = 0;
         if (TranslateKeyToChar(wParam, lParam, &ch) && IsWordChar(ch)) {
             *pfEaten = TRUE;
@@ -313,9 +327,13 @@ public:
     STDMETHODIMP OnKeyDown(ITfContext* pic, WPARAM wParam, LPARAM lParam, BOOL* pfEaten) override {
         if (!pfEaten) return E_INVALIDARG;
         *pfEaten = FALSE;
-        if (!pic || HasModifierKeyDown()) return S_OK;
+        if (!pic || HasModifierKeyDown()) {
+            m_lastUndo.fresh = false;
+            return S_OK;
+        }
 
         if (!m_rawWord.empty()) {
+            m_lastUndo.fresh = false;
             if (wParam == VK_BACK) {
                 *pfEaten = TRUE;
                 m_rawWord.pop_back();
@@ -334,10 +352,14 @@ public:
                 return S_OK;
             }
             if (wParam == VK_RETURN) {
-                if (PreviewWord(m_rawWord) != ConvertLive(m_rawWord)) {
+                const std::wstring live = ConvertLive(m_rawWord);
+                if (PreviewWord(m_rawWord) != live) {
                     *pfEaten = TRUE;
                     std::wstring committed = CommitWord(m_rawWord);
                     m_rawWord.clear();
+                    if (committed != live) {
+                        m_lastUndo = {live, committed, false, true};
+                    }
                     yangi_engine_reset_context();
                     RequestAction(pic, EditAction::CommitAndEnd, std::move(committed));
                 }
@@ -350,8 +372,12 @@ public:
                     m_rawWord.push_back(ch);
                     RequestAction(pic, EditAction::UpdateWord, ConvertLive(m_rawWord));
                 } else {
+                    const std::wstring live = ConvertLive(m_rawWord);
                     std::wstring committed = CommitWord(m_rawWord);
                     m_rawWord.clear();
+                    if (committed != live) {
+                        m_lastUndo = {live, committed, true, true};
+                    }
                     committed.push_back(ch);
                     if (ch == L'.' || ch == L'!' || ch == L'?') {
                         yangi_engine_reset_context();
@@ -363,6 +389,19 @@ public:
             return S_OK;
         }
 
+        if (wParam == VK_BACK && m_lastUndo.fresh) {
+            *pfEaten = TRUE;
+            if (m_lastUndo.hasTrailing) {
+                m_lastUndo.hasTrailing = false;
+                RequestAction(pic, EditAction::UndoTrailing, L"");
+            } else {
+                m_lastUndo.fresh = false;
+                RequestAction(pic, EditAction::UndoRevertWord, L"");
+            }
+            return S_OK;
+        }
+
+        m_lastUndo.fresh = false;
         wchar_t ch = 0;
         if (TranslateKeyToChar(wParam, lParam, &ch) && IsWordChar(ch)) {
             *pfEaten = TRUE;
@@ -418,6 +457,14 @@ public:
                     EndCompositionAtCaret(ctx, ec);
                 }
                 break;
+
+            case EditAction::UndoTrailing:
+                DeleteCharsBeforeCaret(ctx, ec, 1);
+                break;
+
+            case EditAction::UndoRevertWord:
+                RevertWordBeforeCaret(ctx, ec);
+                break;
         }
     }
 
@@ -428,6 +475,7 @@ private:
             m_composition = nullptr;
         }
         m_rawWord.clear();
+        m_lastUndo.fresh = false;
     }
 
     void RequestAction(ITfContext* pic, EditAction action, std::wstring text) {
@@ -526,11 +574,67 @@ private:
         comp->Release();
     }
 
+    void DeleteCharsBeforeCaret(ITfContext* ctx, TfEditCookie ec, LONG count) {
+        TF_SELECTION sel = {};
+        ULONG fetched = 0;
+        if (FAILED(ctx->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &sel, &fetched)) || fetched == 0 || !sel.range) {
+            return;
+        }
+        BOOL isEmpty = FALSE;
+        if (SUCCEEDED(sel.range->IsEmpty(ec, &isEmpty)) && isEmpty) {
+            LONG shifted = 0;
+            sel.range->ShiftStart(ec, -count, &shifted, nullptr);
+            if (shifted < 0) {
+                sel.range->SetText(ec, 0, L"", 0);
+                MoveSelectionToRangeEnd(ctx, ec, sel.range);
+            }
+        } else {
+            sel.range->SetText(ec, 0, L"", 0);
+            MoveSelectionToRangeEnd(ctx, ec, sel.range);
+        }
+        sel.range->Release();
+    }
+
+    void RevertWordBeforeCaret(ITfContext* ctx, TfEditCookie ec) {
+        if (m_lastUndo.updated.empty()) {
+            DeleteCharsBeforeCaret(ctx, ec, 1);
+            return;
+        }
+        TF_SELECTION sel = {};
+        ULONG fetched = 0;
+        if (FAILED(ctx->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &sel, &fetched)) || fetched == 0 || !sel.range) {
+            return;
+        }
+        BOOL isEmpty = FALSE;
+        if (SUCCEEDED(sel.range->IsEmpty(ec, &isEmpty)) && isEmpty) {
+            const LONG targetLen = static_cast<LONG>(m_lastUndo.updated.size());
+            LONG shifted = 0;
+            sel.range->ShiftStart(ec, -targetLen, &shifted, nullptr);
+            if (shifted == -targetLen) {
+                std::wstring actual(static_cast<std::size_t>(targetLen), L'\0');
+                ULONG got = 0;
+                if (SUCCEEDED(sel.range->GetText(ec, 0, &actual[0], static_cast<ULONG>(targetLen), &got)) &&
+                    got == static_cast<ULONG>(targetLen) &&
+                    actual == m_lastUndo.updated) {
+                    sel.range->SetText(
+                        ec, 0, m_lastUndo.original.c_str(), static_cast<LONG>(m_lastUndo.original.size()));
+                    MoveSelectionToRangeEnd(ctx, ec, sel.range);
+                    sel.range->Release();
+                    return;
+                }
+            }
+        }
+        sel.range->Release();
+        // Caret moved away from the converted word — fall back to normal single-char backspace.
+        DeleteCharsBeforeCaret(ctx, ec, 1);
+    }
+
     LONG m_ref;
     TfClientId m_tid;
     ITfThreadMgr* m_threadMgr;
     ITfComposition* m_composition;
     std::wstring m_rawWord;
+    UndoRecord m_lastUndo;
 };
 
 YangiEditSession::~YangiEditSession() {
