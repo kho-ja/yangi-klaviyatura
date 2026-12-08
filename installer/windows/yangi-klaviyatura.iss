@@ -38,6 +38,7 @@ SolidCompression=yes
 WizardStyle=modern
 CloseApplications=no
 RestartApplications=no
+RestartIfNeededByRun=no
 UninstallDisplayName=Yangi O'zbek Klaviaturasi
 VersionInfoVersion={#MyAppVersion}.0
 VersionInfoDescription=Yangi O'zbek Klaviaturasi (Windows TSF)
@@ -51,7 +52,7 @@ WelcomeLabel2=This will install [name/ver] (Windows TSF keyboard for the new Uzb
 FinishedLabel=Setup has finished installing [name] on your computer.%n%nPress Win + Space and select "O'zbek (Yangi)" to start typing.%n(If Uzbek (Latin) is not added yet: Settings -> Time & Language -> Language & region -> Add a language -> Uzbek (Latin).)
 
 [Files]
-Source: "{#SourceDir}\yangi_klaviyatura_tsf.dll"; DestDir: "{app}"; Flags: regserver 64bit restartreplace uninsrestartdelete
+Source: "{#SourceDir}\yangi_klaviyatura_tsf.dll"; DestDir: "{app}"; Flags: regserver 64bit restartreplace uninsrestartdelete; BeforeInstall: MoveLockedDllAside
 Source: "{#DataDir}\model.bin"; DestDir: "{app}\data"; Flags: ignoreversion
 Source: "{#DataDir}\lexicon.txt"; DestDir: "{app}\data"; Flags: ignoreversion
 Source: "{#DataDir}\english_reject.txt"; DestDir: "{app}\data"; Flags: ignoreversion skipifsourcedoesntexist
@@ -61,3 +62,30 @@ Source: "{#DataDir}\suffixes.txt"; DestDir: "{app}\data"; Flags: ignoreversion s
 [Run]
 ; Grant Windows 11 AppContainer (Notepad, Edge, UWP) read+execute access silently.
 Filename: "{sys}\icacls.exe"; Parameters: """{app}"" /grant *S-1-15-2-1:(OI)(CI)(RX) /T /Q"; Flags: runhidden waituntilterminated
+
+[Code]
+procedure MoveLockedDllAside;
+var
+  DllPath, BackupPath: string;
+  FindRec: TFindRec;
+begin
+  // Clean up any stale .old backups from previous upgrades if no longer locked.
+  if FindFirst(ExpandConstant('{app}\yangi_klaviyatura_tsf.dll.old.*'), FindRec) then
+  begin
+    try
+      repeat
+        DeleteFile(ExpandConstant('{app}\') + FindRec.Name);
+      until not FindNext(FindRec);
+    finally
+      FindClose(FindRec);
+    end;
+  end;
+
+  // Rename an in-use DLL aside so Setup can write + register the new DLL with zero reboot prompt.
+  DllPath := ExpandConstant('{app}\yangi_klaviyatura_tsf.dll');
+  if FileExists(DllPath) then
+  begin
+    BackupPath := DllPath + '.old.' + GetDateTimeString('yyyymmddhhnnss', '', '');
+    RenameFile(DllPath, BackupPath);
+  end;
+end;
