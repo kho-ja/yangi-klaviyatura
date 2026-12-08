@@ -15,13 +15,19 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 }
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$srcOutDir = Join-Path $repoRoot 'native\tsf\out-msvc\Release'
-$srcDll = Join-Path $srcOutDir 'yangi_klaviyatura_tsf.dll'
+$bundledDll = Join-Path $PSScriptRoot 'yangi_klaviyatura_tsf.dll'
+if (Test-Path $bundledDll) {
+    $srcOutDir = $PSScriptRoot
+    $srcDll = $bundledDll
+} else {
+    $srcOutDir = Join-Path $repoRoot 'native\tsf\out-msvc\Release'
+    $srcDll = Join-Path $srcOutDir 'yangi_klaviyatura_tsf.dll'
 
-if ($Build -or -not (Test-Path $srcDll)) {
-    Write-Host 'TSF DLL build qilinmoqda...' -ForegroundColor Cyan
-    & pwsh -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repoRoot 'native\tsf\build.ps1')
-    if ($LASTEXITCODE -ne 0) { throw "TSF build xatosi ($LASTEXITCODE)" }
+    if ($Build -or -not (Test-Path $srcDll)) {
+        Write-Host 'TSF DLL build qilinmoqda...' -ForegroundColor Cyan
+        & pwsh -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repoRoot 'native\tsf\build.ps1')
+        if ($LASTEXITCODE -ne 0) { throw "TSF build xatosi ($LASTEXITCODE)" }
+    }
 }
 if (-not (Test-Path $srcDll)) {
     throw "TSF DLL topilmadi: $srcDll"
