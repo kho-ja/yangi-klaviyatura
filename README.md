@@ -1,8 +1,23 @@
 # Yangi o'zbek klaviaturasi
 
-Foydalanuvchi eski yozuvda yozadi (`o'zbek`, `g'isht`, `shahar`), tizim uni darhol yangi alifboga o'g'iradi (`özbek`, `ğisht`, `şahar`) — Windows, macOS va Linux (Wayland bilan) da, keyin Android/iOS.
+Foydalanuvchi eski yozuvda yozadi (`o'zbek`, `g'isht`, `shahar`), tizim uni darhol yangi alifboga o'giradi (`özbek`, `ğişt`, `şahar`) — Windows, macOS va Linux (Wayland bilan) da, keyin Android/iOS.
 
 2026-yil 21-oktabrdagi qonunga mos: yangi alifbo kuchga kirishidan (2027-04-22) oldin ishlatishga tayyor bo'lishi kerak.
+
+## O'rnatish (Windows 10 / 11)
+
+1. **[Eng so'nggi versiyani yuklab oling (GitHub Releases)](https://github.com/kho-ja/yangi-klaviyatura/releases/latest)** — `Yangi-Ozbek-Klaviaturasi-0.2.0-Setup.exe`.
+2. O'rnatgichni ishga tushiring va **Next → Install → Finish** bosing.
+   *(Windows SmartScreen ogohlantirish chiqarsa: **More info → Run anyway** — o'rnatgich hali pullik kod sertifikati bilan imzolanmagan.)*
+3. Agar Windows'da **Uzbek (Latin)** tili hali qo'shilmagan bo'lsa:
+   **Settings → Time & Language → Language & region → Add a language → Uzbek (Latin)**.
+4. **`Win + Space`** bosib **`O'zbek (Yangi)`** klaviaturasini tanlang va bemalol yozing:
+   - `o'zbek` → `özbek`, `g'alaba` → `ğalaba` (darhol)
+   - `ozbekcha ` → `özbekça `, `ozgarmayapti ` → `özgarmayapti ` (tutuq belgisiz ham, probel bosilganda)
+   - Noto'g'ri o'zgargan so'zni qaytarish uchun probeldan keyin **`Backspace`** bosing.
+
+**O'chirish:** **Settings → Apps → Installed apps → Yangi O'zbek Klaviaturasi → Uninstall**.
+Batafsil qo'llanma va dasturchilar uchun ko'rsatmalar: [`docs/install-windows.md`](docs/install-windows.md).
 
 ## Qanday ishlaydi
 
@@ -48,7 +63,7 @@ yangi-klaviyatura/
     └── adr/              ← muhim qarorlar va ularning sabablari
 ```
 
-## Ishga tushirish
+## Dasturchilar uchun (build va test)
 
 ```powershell
 # testlar

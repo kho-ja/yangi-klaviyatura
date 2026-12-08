@@ -4,7 +4,7 @@
 
 ### Rasmiy Setup o'rnatgichi (oddiy foydalanuvchi uchun)
 
-1. `Yangi-Ozbek-Klaviaturasi-<versiya>-Setup.exe` faylini ishga tushiring va **Next → Install → Finish** bosing.
+1. [GitHub Releases](https://github.com/kho-ja/yangi-klaviyatura/releases/latest) sahifasidan `Yangi-Ozbek-Klaviaturasi-<versiya>-Setup.exe` faylini yuklab oling, ishga tushiring va **Next → Install → Finish** bosing.
 2. Agar Windows'da **Uzbek (Latin)** tili o'rnatilmagan bo'lsa:
    **Settings → Time & Language → Language & region → Add a language → Uzbek (Latin)**.
 3. `Win + Space` bosib **O'zbek (Yangi)** ni tanlang.
@@ -24,7 +24,7 @@ O'chirish:
 sudo pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/uninstall-tsf.ps1
 ```
 
-Release ZIP yig'ish:
+Release `Setup.exe` yig'ish:
 
 ```powershell
 pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/package-windows-release.ps1 -Version 0.2.0
