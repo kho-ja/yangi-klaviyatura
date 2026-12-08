@@ -2,15 +2,14 @@
 
 ## 1. TSF klaviatura (tavsiya etiladi — `Win + Space → O'zbek (Yangi)`)
 
-### Release ZIP orqali (oddiy foydalanuvchi uchun)
+### Rasmiy Setup o'rnatgichi (oddiy foydalanuvchi uchun)
 
-1. `Yangi-Ozbek-Klaviaturasi-<versiya>-windows-x86_64.zip` arxivini chiqarib oling.
-2. `install.cmd` faylini ikki marta bosing va Administrator ruxsatini tasdiqlang.
-3. Agar Windows'da **Uzbek (Latin)** tili o'rnatilmagan bo'lsa:
+1. `Yangi-Ozbek-Klaviaturasi-<versiya>-Setup.exe` faylini ishga tushiring va **Next → Install → Finish** bosing.
+2. Agar Windows'da **Uzbek (Latin)** tili o'rnatilmagan bo'lsa:
    **Settings → Time & Language → Language & region → Add a language → Uzbek (Latin)**.
-4. `Win + Space` bosib **O'zbek (Yangi)** ni tanlang.
+3. `Win + Space` bosib **O'zbek (Yangi)** ni tanlang.
 
-O'chirish uchun `uninstall.cmd` faylini ikki marta bosing.
+O'chirish uchun **Settings → Apps → Installed apps → Yangi O'zbek Klaviaturasi → Uninstall**.
 
 ### Repodan build va o'rnatish (dasturchilar uchun)
 
