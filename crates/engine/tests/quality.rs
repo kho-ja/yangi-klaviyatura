@@ -130,3 +130,62 @@ fn auto_capitalize_quality() {
         engine.reset_word();
     }
 }
+
+/// T12 (ADR-0006): inglizcha so'zlar to'plamida 0 ta noto'g'ri konvertatsiya
+/// va apostrofli `o'clock` / `yo'l` xatti-harakati.
+#[test]
+fn english_revert_quality() {
+    let Some(dir) = data_dir() else { return };
+    let suffix_path = ["suffixes.txt", "uz_UZ.aff"]
+        .iter()
+        .map(|name| dir.join(name))
+        .find(|p| p.exists());
+    let mut engine = Engine::new();
+    assert!(engine.load_resources(
+        &dir.join("model.bin"),
+        &dir.join("lexicon.txt"),
+        Some(&dir.join("english_reject.txt")),
+        suffix_path.as_deref(),
+    ));
+
+    // Apostrofli inglizcha va o'zbekcha misollar.
+    for (input, expected) in [
+        ("5 o'clock ", "5 o'clock "),
+        ("O'Brien ", "O'Brien "),
+        ("g'day ", "g'day "),
+        ("yo'l ", "yöl "),
+        ("o'n ", "ön "),
+        ("to'p ", "töp "),
+        ("o'z ", "öz "),
+    ] {
+        engine.reset_word();
+        let mut screen = String::new();
+        for ch in input.chars() {
+            for output in engine.push(ch) {
+                output.apply_to(&mut screen);
+            }
+        }
+        assert_eq!(screen, expected, "kirish: {input:?}");
+    }
+
+    // english_reject.txt dagi barcha inglizcha so'zlar o'zgarishsiz qolishi kerak.
+    let reject_text = std::fs::read_to_string(dir.join("english_reject.txt")).unwrap();
+    let mut failures = Vec::new();
+    for line in reject_text.lines() {
+        let word = line.trim();
+        if word.is_empty() || word.starts_with('#') {
+            continue;
+        }
+        engine.reset_word();
+        let got = engine.preview_word(word);
+        if got != word {
+            failures.push(format!("{word:?} → {got:?}"));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "inglizcha so'zlar noto'g'ri konvertatsiya qilindi ({}):\n{}",
+        failures.len(),
+        failures.iter().take(20).cloned().collect::<Vec<_>>().join("\n")
+    );
+}
