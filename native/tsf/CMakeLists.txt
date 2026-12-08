@@ -23,7 +23,7 @@ add_library(yangi_klaviyatura_tsf SHARED tsf_text_service.cpp)
 target_compile_features(yangi_klaviyatura_tsf PRIVATE cxx_std_17)
 target_compile_definitions(yangi_klaviyatura_tsf PRIVATE UNICODE _UNICODE)
 target_include_directories(yangi_klaviyatura_tsf PRIVATE include)
-target_link_libraries(yangi_klaviyatura_tsf PRIVATE ole32 uuid advapi32 "${RUST_ENGINE_LIB}" bcrypt iphlpapi kernel32 ntdll userenv user32 ws2_32)
+target_link_libraries(yangi_klaviyatura_tsf PRIVATE ole32 uuid advapi32 "${RUST_ENGINE_LIB}" bcrypt iphlpapi kernel32 ntdll synchronization userenv user32 ws2_32)
 
 # Smoke target: links the Rust core static lib. Keep this link block
 # immediately after add_library so it is not lost when editing targets.
@@ -35,6 +35,7 @@ target_link_libraries(yangi_klaviyatura_tsf_smoke PRIVATE
   kernel32
   ntdll
   ole32
+  synchronization
   userenv
   user32
   ws2_32
