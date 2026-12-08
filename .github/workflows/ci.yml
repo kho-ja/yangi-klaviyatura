@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test --workspace
+      - run: cargo test --workspace --exclude yangi-klaviyatura-windows
       - run: git diff --check
 
   native-tsf:
@@ -22,13 +22,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
-      - name: Build Rust core and engine
-        run: cargo build --release -p yangi-klaviyatura-core -p yangi-klaviyatura-engine --target x86_64-pc-windows-msvc
-      - name: Configure + build TSF
+      - name: Run workspace tests (Windows)
+        run: cargo test --workspace
+      - name: Build TSF DLL and run ABI smoke test
         shell: pwsh
-        run: |
-          $rustCoreLib = "target/x86_64-pc-windows-msvc/release/yangi_klaviyatura_core.lib"
-          $rustEngineLib = "target/x86_64-pc-windows-msvc/release/yangi_klaviyatura_engine.lib"
-          cmake -S native/tsf -B native/tsf/out-msvc -DRUST_CORE_LIB="$rustCoreLib" -DRUST_ENGINE_LIB="$rustEngineLib" -G "Visual Studio 17 2022" -A x64
-          cmake --build native/tsf/out-msvc --config Release
-          ./native/tsf/out-msvc/Release/yangi_klaviyatura_tsf_abi_test.exe
+        run: ./native/tsf/build.ps1
