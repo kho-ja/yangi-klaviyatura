@@ -52,7 +52,7 @@ WelcomeLabel2=This will install [name/ver] (Windows TSF keyboard for the new Uzb
 FinishedLabel=Setup has finished installing [name] on your computer.%n%nPress Win + Space and select "O'zbek (Yangi)" to start typing.%n(If Uzbek (Latin) is not added yet: Settings -> Time & Language -> Language & region -> Add a language -> Uzbek (Latin).)
 
 [Files]
-Source: "{#SourceDir}\yangi_klaviyatura_tsf.dll"; DestDir: "{app}"; Flags: regserver 64bit restartreplace uninsrestartdelete; BeforeInstall: MoveLockedDllAside
+Source: "{#SourceDir}\yangi_klaviyatura_tsf.dll"; DestDir: "{app}"; Flags: ignoreversion regserver 64bit uninsrestartdelete
 Source: "{#DataDir}\model.bin"; DestDir: "{app}\data"; Flags: ignoreversion
 Source: "{#DataDir}\lexicon.txt"; DestDir: "{app}\data"; Flags: ignoreversion
 Source: "{#DataDir}\english_reject.txt"; DestDir: "{app}\data"; Flags: ignoreversion skipifsourcedoesntexist
@@ -64,12 +64,16 @@ Source: "{#DataDir}\suffixes.txt"; DestDir: "{app}\data"; Flags: ignoreversion s
 Filename: "{sys}\icacls.exe"; Parameters: """{app}"" /grant *S-1-15-2-1:(OI)(CI)(RX) /T /Q"; Flags: runhidden waituntilterminated
 
 [Code]
-procedure MoveLockedDllAside;
+procedure CurStepChanged(CurStep: TSetupStep);
 var
   DllPath, BackupPath: string;
   FindRec: TFindRec;
+  Idx: Integer;
 begin
-  // Clean up any stale .old backups from previous upgrades if no longer locked.
+  if CurStep <> ssInstall then
+    Exit;
+
+  // Clean up any stale .old backups or leftover .tmp files if no longer locked.
   if FindFirst(ExpandConstant('{app}\yangi_klaviyatura_tsf.dll.old.*'), FindRec) then
   begin
     try
@@ -81,11 +85,23 @@ begin
     end;
   end;
 
-  // Rename an in-use DLL aside so Setup can write + register the new DLL with zero reboot prompt.
+  // Rename an in-use DLL aside before extraction so Setup writes + registers cleanly with no reboot.
   DllPath := ExpandConstant('{app}\yangi_klaviyatura_tsf.dll');
   if FileExists(DllPath) then
   begin
-    BackupPath := DllPath + '.old.' + GetDateTimeString('yyyymmddhhnnss', '', '');
-    RenameFile(DllPath, BackupPath);
+    for Idx := 1 to 99 do
+    begin
+      BackupPath := DllPath + '.old.' + IntToStr(Idx);
+      if not FileExists(BackupPath) then
+      begin
+        if RenameFile(DllPath, BackupPath) then
+          Break;
+      end;
+    end;
   end;
+end;
+
+function NeedRestart(): Boolean;
+begin
+  Result := False;
 end;
