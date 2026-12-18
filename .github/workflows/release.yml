@@ -137,5 +137,6 @@ jobs:
           3. Yoqib-o'chirish: **\`Ctrl + Alt + Y\`**.
           EOF
           gh release create "$GITHUB_REF_NAME" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
             --title "Yangi O'zbek Klaviaturasi ${GITHUB_REF_NAME}" \
             --notes-file notes.md
