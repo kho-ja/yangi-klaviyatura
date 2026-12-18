@@ -16,10 +16,10 @@ use std::path::Path;
 /// (`lexicon.txt`, `english_reject.txt` yoki boshqa bir-so'z-satr fayli).
 /// Normalizatsiya: apostrof → U+0027, kichik harf.
 pub fn load_word_list(path: &Path) -> std::io::Result<HashSet<String>> {
-    let mut set = HashSet::with_capacity(1 << 21);
-    for line in crate::normalize::Lines::new(std::io::BufReader::new(
-        std::fs::File::open(path)?,
-    )) {
+    let file = std::fs::File::open(path)?;
+    // Korpusda satr uzunligi o'rtacha 15 bayt. Qisqaroq satrlar uchun zaxira.
+    let mut set = HashSet::with_capacity((file.metadata()?.len() / 12) as usize);
+    for line in crate::normalize::Lines::new(std::io::BufReader::new(file)) {
         let w = normalize_apostrophes(line.trim().to_lowercase().as_str());
         if !w.is_empty() {
             set.insert(w);
@@ -36,10 +36,9 @@ pub fn load_word_list(path: &Path) -> std::io::Result<HashSet<String>> {
 /// bu cross-check oltinda ko'rsatiladi.
 pub fn load_hunspell(path: &Path) -> std::io::Result<HashSet<String>> {
     let mut set = HashSet::with_capacity(1 << 17);
-    for (i, line) in crate::normalize::Lines::new(std::io::BufReader::new(std::fs::File::open(
-        path,
-    )?))
-    .enumerate()
+    for (i, line) in
+        crate::normalize::Lines::new(std::io::BufReader::new(std::fs::File::open(path)?))
+            .enumerate()
     {
         if i == 0 {
             // Birinchi satri: kiruvchi so'zlar soni.
@@ -58,20 +57,7 @@ pub fn load_hunspell(path: &Path) -> std::io::Result<HashSet<String>> {
     Ok(set)
 }
 
-/// Suffix (qo'shimcha) ro'yxatini yuklaydi.
-///
-/// Ikki format qo'llanadi:
-///
-/// 1. **Oddiy ro'yxat** — `suffixes.txt`: har satrda bitta suffix. Bu bizning
-///    korpusdan hisoblangan ro'yxat (`spike build-suffixes`), litsenziya toza
-///    va jo'natiladigan variant.
-/// 2. **Hunspell `.aff`** — `SFX <flag> <stripping> <suffix>[/<condition>]`.
-///    Faqat meros/sinov uchun (GPL litsenziyali), jo'natilmaydi.
-///
-/// Nima uchun suffix kerak: apostrof so'zning **asosiga** (stem) tegishli,
-/// hosilaga emas. "togrilashining" = "to'g'rilash" + "-ining" — asos
-/// "töğrilash" lug'atda bor, lekin butun shakl kam uchraydi. Suffixni olib
-/// tashlab asosni tekshirish shu klassdagi xatolarni yo'q qiladi.
+/// Oddiy suffix ro'yxatini yuklaydi. Hunspell flaglarini shartsiz qo'llamaymiz.
 pub fn load_suffixes(path: &Path) -> std::io::Result<Vec<String>> {
     let text = std::fs::read_to_string(path)?;
     Ok(parse_suffixes(&text))
@@ -79,38 +65,18 @@ pub fn load_suffixes(path: &Path) -> std::io::Result<Vec<String>> {
 
 /// Suffix matnini tahlil qiladi — formatni avtomatik aniqlaydi.
 fn parse_suffixes(text: &str) -> Vec<String> {
-    let is_hunspell = text
+    if text
         .lines()
-        .any(|line| line.trim_start().starts_with("SFX "));
-
-    let mut suffixes: Vec<String> = Vec::new();
-    for line in text.lines() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let suffix = if is_hunspell {
-            if !line.starts_with("SFX ") {
-                continue;
-            }
-            let mut parts = line.split_whitespace();
-            parts.next(); // "SFX"
-            parts.next(); // flag
-            parts.next(); // stripping
-            let Some(field) = parts.next() else {
-                continue;
-            };
-            // "ning/abc" → "ning"
-            field.split('/').next().unwrap_or(field).to_string()
-        } else {
-            line.to_string()
-        };
-        if suffix.is_empty() || suffixes.iter().any(|s| s == &suffix) {
-            continue;
-        }
-        suffixes.push(suffix);
+        .any(|line| line.split_whitespace().next() == Some("SFX"))
+    {
+        return Vec::new();
     }
-
+    let mut suffixes: Vec<_> = text
+        .lines()
+        .map(str::trim)
+        .filter(|s| s.chars().count() >= 2 && s.chars().all(char::is_alphabetic))
+        .map(str::to_owned)
+        .collect();
     // Uzunidan qisqaga — uzun suffix avval tekshiriladi.
     suffixes.sort_by(|a, b| {
         b.chars()
@@ -118,6 +84,7 @@ fn parse_suffixes(text: &str) -> Vec<String> {
             .cmp(&a.chars().count())
             .then_with(|| a.cmp(b))
     });
+    suffixes.dedup();
     suffixes
 }
 
@@ -140,10 +107,40 @@ impl WordList {
         if self.words.contains(word) {
             return true;
         }
-        for suffix in &self.suffixes {
-            if let Some(stem) = word.strip_suffix(suffix.as_str()) {
-                if stem.chars().count() >= 3 && self.words.contains(stem) {
-                    return true;
+
+        // Tashqi qatlamdan asosga qarab, har qatlamdan ko'pi bilan bir marta.
+        const NOUN: &[&[&str]] = &[
+            &["ining", "ning", "dan", "ga", "ka", "qa", "ni", "da"],
+            &["imiz", "ingiz", "im", "ing", "si", "shi", "şi"],
+            &["lar"],
+        ];
+        const VERB: &[&[&str]] = &[
+            &["man", "san", "miz", "siz", "lar"],
+            &[
+                "votti", "yapti", "may", "gan", "di", "ib", "ish", "iş", "moq",
+            ],
+            &["aver", "vor", "tir"],
+            &["la"],
+        ];
+        self.matches_layers(word, NOUN)
+            || self.matches_layers(word, VERB)
+            || self.matches_layers(word, &[&["lab", "roq"]])
+            || self.suffixes.iter().any(|suffix| {
+                word.strip_suffix(suffix.as_str())
+                    .is_some_and(|stem| stem.chars().count() >= 3 && self.words.contains(stem))
+            })
+    }
+
+    fn matches_layers(&self, word: &str, layers: &[&[&str]]) -> bool {
+        for (index, layer) in layers.iter().enumerate() {
+            for suffix in *layer {
+                if let Some(stem) = word.strip_suffix(suffix) {
+                    if stem.chars().count() >= 2
+                        && (self.words.contains(stem)
+                            || self.matches_layers(stem, &layers[index + 1..]))
+                    {
+                        return true;
+                    }
                 }
             }
         }
@@ -172,10 +169,38 @@ mod tests {
     }
 
     #[test]
-    fn hunspell_suffixes_are_parsed() {
-        let text = "SFX A 0 ning/ABC\nSFX B 0 lar\n";
-        let suffixes = parse_suffixes(text);
-        assert_eq!(suffixes, vec!["ning".to_string(), "lar".to_string()]);
+    fn rejects_spurious_suffixes() {
+        let words = HashSet::from(["ozga".to_owned()]);
+        for data in [
+            "SFX A Y 41\nSFX B Y 10\nSFX A 0 r .\nSFX B 0 gan [a]",
+            "a\nb\ni\nr\n10\n41",
+        ] {
+            let list = WordList::new(words.clone(), parse_suffixes(data));
+            for word in ["ozgar", "ozgaa", "ozgab", "ozgai", "ozga10", "ozga41"] {
+                assert!(!list.contains_form(word), "{word}");
+            }
+        }
+    }
+
+    #[test]
+    fn recognizes_layered_uzbek_forms() {
+        let words = ["özgar", "öyla", "qöy", "yaxşi", "iş", "kitob"].map(String::from);
+        let list = WordList::new(words.into(), vec![]);
+        for word in [
+            "özgar",
+            "öylamay",
+            "öyla",
+            "qöy",
+            "yaxşilab",
+            "yaxşiroq",
+            "işlavotti",
+            "işlayapti",
+            "qöyaver",
+            "qöyvor",
+            "kitoblarimizdan",
+        ] {
+            assert!(list.contains_form(word), "{word}");
+        }
     }
 
     #[test]
