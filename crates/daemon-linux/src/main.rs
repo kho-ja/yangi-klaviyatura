@@ -22,6 +22,9 @@ fn main() {
 
     #[cfg(target_os = "linux")]
     {
+        let Some(_guard) = yangi_klaviyatura_daemon_common::instance::start() else {
+            return;
+        };
         let debug = cfg.debug;
         let state = cli::init_daemon_state("Linux daemon (evdev+uinput)", "Ctrl+Alt+Y", cfg);
         if debug {
