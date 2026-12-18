@@ -1,13 +1,13 @@
-//! T6 (#7): zaxira tugmalar sozlamasi.
+//! T6 (#7): zaxira tugmalar va umumiy daemon sozlamalari.
 //!
-//! Fayl `%APPDATA%\YangiKlaviyatura\settings.txt` da saqlanadi. Oddiy
-//! `kalit=belgi` formati ataylab tanlangan: tray/UI hali bo'lmasa ham
-//! foydalanuvchi kombinatsiyalarni o'zgartira oladi, keyingi tray menyusi esa
-//! aynan shu faylni tahrirlaydi.
+//! Fayl platformaga mos konfiguratsiya katalogida saqlanadi:
+//! - Windows: `%APPDATA%\YangiKlaviyatura\settings.txt`
+//! - macOS: `~/Library/Application Support/YangiKlaviyatura/settings.txt`
+//! - Linux: `$XDG_CONFIG_HOME/yangi-klaviyatura/settings.txt` (yoki `~/.config/yangi-klaviyatura/settings.txt`)
 
 use std::path::PathBuf;
 
-use crate::action::{FallbackKey, vk};
+use crate::action::{vk, FallbackKey};
 
 const DEFAULT: &str = "# Yangi O'zbek Klaviaturasi sozlamalari\n# Avtomatik gap boshi katta harfi (T11); standart o'chiq.\nauto_capitalize=false\n\n# Zaxira tugmalar (T6). Format: Shift+<harf>=<belgi>\n# Qo'llab-quvvatlanadigan belgilar: ö, ğ, ş, ç.\n# Ctrl yoki Alt bilan birga bu qoida ishlamaydi.\n# Standartlar katta harf yozishni buzmasligi uchun kam ishlatiladigan tugmalarda.\nShift+X=ş\nShift+V=ç\n";
 
@@ -45,14 +45,38 @@ impl Settings {
 }
 
 fn settings_path() -> PathBuf {
-    std::env::var_os("APPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("YangiKlaviyatura")
-        .join("settings.txt")
+    #[cfg(target_os = "windows")]
+    {
+        std::env::var_os("APPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("YangiKlaviyatura")
+            .join("settings.txt")
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("Library")
+            .join("Application Support")
+            .join("YangiKlaviyatura")
+            .join("settings.txt")
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config"))
+            })
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("yangi-klaviyatura")
+            .join("settings.txt")
+    }
 }
 
-fn parse(text: &str) -> (Vec<FallbackKey>, bool, Vec<String>) {
+pub fn parse(text: &str) -> (Vec<FallbackKey>, bool, Vec<String>) {
     let mut keys = Vec::new();
     let mut auto_capitalize = false;
     let mut warnings = Vec::new();
@@ -71,7 +95,10 @@ fn parse(text: &str) -> (Vec<FallbackKey>, bool, Vec<String>) {
             match value {
                 "true" => auto_capitalize = true,
                 "false" => auto_capitalize = false,
-                _ => warnings.push(format!("{}-qator: auto_capitalize true yoki false", number + 1)),
+                _ => warnings.push(format!(
+                    "{}-qator: auto_capitalize true yoki false",
+                    number + 1
+                )),
             }
             continue;
         }
@@ -116,7 +143,8 @@ mod tests {
 
     #[test]
     fn parses_configurable_shift_keys() {
-        let (keys, auto, warnings) = parse("auto_capitalize=true\nShift+Q=ö\nShift+W=ğ\nShift+X=ş\nShift+V=ç\n");
+        let (keys, auto, warnings) =
+            parse("auto_capitalize=true\nShift+Q=ö\nShift+W=ğ\nShift+X=ş\nShift+V=ç\n");
         assert!(warnings.is_empty());
         assert!(auto);
         assert_eq!(keys.len(), 4);
@@ -126,7 +154,8 @@ mod tests {
 
     #[test]
     fn invalid_or_duplicate_entries_are_rejected() {
-        let (keys, auto, warnings) = parse("auto_capitalize=maybe\nShift+X=ş\nShift+X=ç\nAlt+V=ç\nShift+1=ö\n");
+        let (keys, auto, warnings) =
+            parse("auto_capitalize=maybe\nShift+X=ş\nShift+X=ç\nAlt+V=ç\nShift+1=ö\n");
         assert_eq!(keys, vec![FallbackKey { vk: 0x58, output: 'ş' }]);
         assert!(!auto);
         assert_eq!(warnings.len(), 4);

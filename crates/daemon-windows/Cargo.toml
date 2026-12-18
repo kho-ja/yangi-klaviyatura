@@ -8,6 +8,7 @@ description = "Windows daemon: WH_KEYBOARD_LL orqali yangi o'zbek alifbosiga kon
 [dependencies]
 windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_UI_Input", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 yangi-klaviyatura-core = { path = "../core" }
+yangi-klaviyatura-daemon-common = { path = "../daemon-common" }
 yangi-klaviyatura-engine = { path = "../engine" }
 
 [build-dependencies]

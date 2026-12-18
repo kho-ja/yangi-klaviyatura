@@ -1,0 +1,11 @@
+[package]
+name = "yangi-klaviyatura-macos"
+version = "0.2.0"
+edition.workspace = true
+license.workspace = true
+description = "macOS daemon: CGEventTap orqali yangi o'zbek alifbosiga konvertatsiya"
+
+[dependencies]
+yangi-klaviyatura-core = { path = "../core" }
+yangi-klaviyatura-daemon-common = { path = "../daemon-common" }
+yangi-klaviyatura-engine = { path = "../engine" }

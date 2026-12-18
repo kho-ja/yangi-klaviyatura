@@ -7,13 +7,26 @@ on:
     branches: [main]
 
 jobs:
-  rust:
+  rust-linux:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test --workspace --exclude yangi-klaviyatura-windows
+      - name: Test cross-platform + Linux crates
+        run: cargo test --workspace --exclude yangi-klaviyatura-windows
+      - name: Build Linux daemon (release)
+        run: cargo build --release -p yangi-klaviyatura-linux
       - run: git diff --check
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test macOS daemon + shared crates
+        run: cargo test -p yangi-klaviyatura-core -p yangi-klaviyatura-engine -p yangi-klaviyatura-daemon-common -p yangi-klaviyatura-macos
+      - name: Build macOS daemon (release)
+        run: cargo build --release -p yangi-klaviyatura-macos
 
   native-tsf:
     runs-on: windows-latest

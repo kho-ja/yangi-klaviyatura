@@ -38,8 +38,8 @@ Yoqib-o'chirish: **`Ctrl+Alt+Y`** yoki tray ikonkasi (ikkalasi, config'da o'zgar
 | Model: lug'at + bigram, so'z chegarasida | ✅ `crates/engine` — **precision 99.97%**, 4.53 MiB, 5.3 µs/so'z |
 | Windows TSF klaviatura (`Win+Space → O'zbek (Yangi)`) | ✅ `native/tsf` — to'liq model + lug'at + `sh`/`ch` + Backspace undo |
 | Windows daemon (hook, zaxira) | ✅ `crates/daemon-windows` |
-| Linux (evdev, Wayland) | ⏳ |
-| macOS (CGEventTap) | ⏳ |
+| macOS daemon (`CGEventTap`) | ✅ `crates/daemon-macos` — [`docs/install-macos.md`](docs/install-macos.md) |
+| Linux daemon (`evdev` + `uinput`, Wayland & X11) | ✅ `crates/daemon-linux` — [`docs/install-linux.md`](docs/install-linux.md) |
 | Android / iOS | ⏳ (2027+) |
 
 Model baholash natijalari: [`docs/research/spike-results.md`](docs/research/spike-results.md) —
@@ -52,8 +52,11 @@ yangi-klaviyatura/
 ├── crates/
 │   ├── core/             ← aniq qoidalar (o'→ö, g'→ğ) — OS'siz, hamma platforma uchun
 │   ├── engine/           ← yadro + model + C-ABI: so'z chegarasida to'g'rilash
-│   ├── spike/            ← offline model baholash (spike, throwaway)
-│   └── daemon-windows/   ← Windows hook qatlami (WH_KEYBOARD_LL, zaxira)
+│   ├── daemon-common/    ← OS'siz daemon qaror mantiqi, sozlamalar va CLI
+│   ├── daemon-windows/   ← Windows hook qatlami (WH_KEYBOARD_LL, zaxira)
+│   ├── daemon-macos/     ← macOS daemon (CGEventTap, Ctrl+Option+Y)
+│   ├── daemon-linux/     ← Linux daemon (evdev + uinput, Wayland va X11)
+│   └── spike/            ← offline model baholash (spike, throwaway)
 ├── native/tsf/           ← Windows 11 TSF text service (`O'zbek (Yangi)`)
 ├── scripts/              ← Windows TSF va daemon o'rnatish/o'chirish skriptlari
 ├── data/                 ← korpuslar va model (git'da yo'q)
