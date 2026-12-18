@@ -104,16 +104,32 @@ fn parse_suffixes(text: &str) -> Vec<String> {
     suffixes
 }
 
-/// Read-only `mmap` ichidagi FST qismi uchun `AsRef<[u8]>` o'ramasi.
+/// `lexicon.bin` baytlari: afzal holatda read-only `mmap`, sandbox ruxsat bermasa `Vec<u8>`.
+enum LexiconBytes {
+    Mmap(Mmap),
+    Owned(Vec<u8>),
+}
+
+impl AsRef<[u8]> for LexiconBytes {
+    #[inline]
+    fn as_ref(&self) -> &[u8] {
+        match self {
+            Self::Mmap(m) => m.as_ref(),
+            Self::Owned(v) => v.as_slice(),
+        }
+    }
+}
+
+/// Read-only `mmap` (yoki zaxira bufer) ichidagi FST qismi uchun `AsRef<[u8]>` o'ramasi.
 struct MmapSlice {
-    mmap: Mmap,
+    bytes: LexiconBytes,
     offset: usize,
 }
 
 impl AsRef<[u8]> for MmapSlice {
     #[inline]
     fn as_ref(&self) -> &[u8] {
-        &self.mmap[self.offset..]
+        &self.bytes.as_ref()[self.offset..]
     }
 }
 
@@ -127,32 +143,36 @@ pub struct MmapLexicon {
 }
 
 impl MmapLexicon {
-    /// `lexicon.bin` faylini read-only `mmap` orqali ochadi (nol nusxa, nol parsing).
+    /// `lexicon.bin` faylini read-only `mmap` orqali ochadi (ruxsat bo'lmasa xotiraga o'qiydi).
     pub fn load(path: &Path) -> io::Result<Self> {
         let file = File::open(path)?;
-        // SAFETY: `lexicon.bin` — read-only statik lug'at fayli; unga faqat o'qish
-        // uchun murojaat qilamiz va FST tuzilmasi ichki tekshiruvdan o'tadi.
-        let mmap = unsafe { Mmap::map(&file)? };
-        if mmap.len() < BINARY_HEADER_LEN {
+        // SAFETY: `lexicon.bin` — read-only statik lug'at fayli; atomik rename bilan
+        // yangilanadi va FST tuzilmasi ichki tekshiruvdan o'tadi.
+        let bytes = match unsafe { Mmap::map(&file) } {
+            Ok(mmap) => LexiconBytes::Mmap(mmap),
+            Err(_) => LexiconBytes::Owned(std::fs::read(path)?),
+        };
+        let raw = bytes.as_ref();
+        if raw.len() < BINARY_HEADER_LEN {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "lexicon.bin juda qisqa",
             ));
         }
-        if mmap[0..4] != BINARY_MAGIC {
+        if raw[0..4] != BINARY_MAGIC {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "lexicon.bin sarlavhasi (magic) noto'g'ri",
             ));
         }
-        if mmap[4] != BINARY_VERSION {
+        if raw[4] != BINARY_VERSION {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                format!("lexicon.bin versiyasi qo'llab-quvvatlanmaydi: {}", mmap[4]),
+                format!("lexicon.bin versiyasi qo'llab-quvvatlanmaydi: {}", raw[4]),
             ));
         }
         let slice = MmapSlice {
-            mmap,
+            bytes,
             offset: BINARY_HEADER_LEN,
         };
         let map = Map::new(slice).map_err(|e| {
@@ -505,7 +525,10 @@ impl WordList {
         // 5. Bo'lishsizlik va ko'makchi (negation / aspect)
         // 6. Nisbat va so'z yasovchi (voice / derivational)
         const LAYERS: &[&[&str]] = &[
-            &["mikan", "dir", "kan", "chi", "çi", "ku", "mi", "ya"],
+            &[
+                "midingiz", "miding", "midim", "midik", "mikan", "midi", "dir", "kan", "chi", "çi",
+                "ku", "mi", "ya",
+            ],
             &[
                 "ining", "ning", "dagi", "dan", "man", "san", "miz", "siz", "ga", "ka", "qa", "ni",
                 "da",
