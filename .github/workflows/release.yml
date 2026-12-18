@@ -1,0 +1,141 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+env:
+  DATA_URL: https://github.com/kho-ja/yangi-klaviyatura/releases/download/v0.2.0/yangi-klaviyatura-data-0.2.0.tar.gz
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - name: Download model + lexicon data
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path target\release\data | Out-Null
+          Invoke-WebRequest -Uri $env:DATA_URL -OutFile data.tar.gz
+          tar -xzf data.tar.gz -C target\release\data
+          Remove-Item data.tar.gz
+      - name: Package Windows Setup.exe
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME.TrimStart('v')
+          ./scripts/package-windows-release.ps1 -Version $version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-assets
+          path: |
+            release/Yangi-Ozbek-Klaviaturasi-*-Setup.exe
+            release/Yangi-Ozbek-Klaviaturasi-*-Setup.exe.sha256.txt
+
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build macOS daemon (release)
+        run: cargo build --release -p yangi-klaviyatura-macos
+      - name: Package macOS release tarball
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          STAGE="release/yangi-klaviyatura-${VERSION}-macos-aarch64"
+          mkdir -p "$STAGE/data"
+          cp target/release/yangi-klaviyatura-macos "$STAGE/"
+          cp scripts/install-macos.sh scripts/uninstall-macos.sh "$STAGE/"
+          chmod +x "$STAGE/yangi-klaviyatura-macos" "$STAGE/install-macos.sh" "$STAGE/uninstall-macos.sh"
+          curl -fSL "$DATA_URL" -o /tmp/data.tar.gz
+          tar -xzf /tmp/data.tar.gz -C "$STAGE/data"
+          rm -f /tmp/data.tar.gz
+          tar -czf "release/yangi-klaviyatura-${VERSION}-macos-aarch64.tar.gz" -C release "yangi-klaviyatura-${VERSION}-macos-aarch64"
+          (cd release && shasum -a 256 "yangi-klaviyatura-${VERSION}-macos-aarch64.tar.gz" > "yangi-klaviyatura-${VERSION}-macos-aarch64.tar.gz.sha256.txt")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-assets
+          path: |
+            release/yangi-klaviyatura-*-macos-aarch64.tar.gz
+            release/yangi-klaviyatura-*-macos-aarch64.tar.gz.sha256.txt
+
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build Linux daemon (release)
+        run: cargo build --release -p yangi-klaviyatura-linux
+      - name: Package Linux release tarball
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          STAGE="release/yangi-klaviyatura-${VERSION}-linux-x86_64"
+          mkdir -p "$STAGE/data"
+          cp target/release/yangi-klaviyatura-linux "$STAGE/"
+          cp scripts/install-linux.sh scripts/uninstall-linux.sh "$STAGE/"
+          chmod +x "$STAGE/yangi-klaviyatura-linux" "$STAGE/install-linux.sh" "$STAGE/uninstall-linux.sh"
+          curl -fSL "$DATA_URL" -o /tmp/data.tar.gz
+          tar -xzf /tmp/data.tar.gz -C "$STAGE/data"
+          rm -f /tmp/data.tar.gz
+          tar -czf "release/yangi-klaviyatura-${VERSION}-linux-x86_64.tar.gz" -C release "yangi-klaviyatura-${VERSION}-linux-x86_64"
+          (cd release && sha256sum "yangi-klaviyatura-${VERSION}-linux-x86_64.tar.gz" > "yangi-klaviyatura-${VERSION}-linux-x86_64.tar.gz.sha256.txt")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-assets
+          path: |
+            release/yangi-klaviyatura-*-linux-x86_64.tar.gz
+            release/yangi-klaviyatura-*-linux-x86_64.tar.gz.sha256.txt
+
+  publish:
+    needs: [build-windows, build-macos, build-linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          cat > notes.md <<EOF
+          ## Yangi O'zbek Klaviaturasi ${GITHUB_REF_NAME} (Windows, macOS, Linux)
+
+          Eski lotin alifbosida yozilgan matnni avtomatik ravishda yangi o'zbek alifbosiga (\`ö\`, \`ğ\`, \`ş\`, \`ç\`) o'giradi — to'liq model + 947k so'zlik lug'at + Backspace undo + inglizcha \`o'clock\` himoyasi (T12) bilan.
+
+          ---
+
+          ### Windows 10 / 11 (TSF klaviatura)
+          1. **\`Yangi-Ozbek-Klaviaturasi-${VERSION}-Setup.exe\`** ni yuklab oling va **Next → Install → Finish** bosing.
+             *(SmartScreen chiqsa: **More info → Run anyway**.)*
+          2. **Settings → Time & Language → Language & region → Add a language → Uzbek (Latin)**.
+          3. **\`Win + Space\` → \`O'zbek (Yangi)\`** ni tanlang.
+
+          ### macOS (Apple Silicon, \`CGEventTap\`)
+          1. **\`yangi-klaviyatura-${VERSION}-macos-aarch64.tar.gz\`** ni yuklab olib oching va o'rnating:
+             \`\`\`bash
+             tar -xzf yangi-klaviyatura-${VERSION}-macos-aarch64.tar.gz
+             bash yangi-klaviyatura-${VERSION}-macos-aarch64/install-macos.sh
+             \`\`\`
+          2. **System Settings → Privacy & Security → Accessibility** bo'limida \`~/Library/Application Support/YangiKlaviyatura/yangi-klaviyatura-macos\` ga ruxsat bering.
+          3. Yoqib-o'chirish: **\`Ctrl + Option + Y\`**.
+
+          ### Linux (x86_64, Wayland & X11, \`evdev + uinput\`)
+          1. **\`yangi-klaviyatura-${VERSION}-linux-x86_64.tar.gz\`** ni yuklab olib oching va o'rnating:
+             \`\`\`bash
+             tar -xzf yangi-klaviyatura-${VERSION}-linux-x86_64.tar.gz
+             bash yangi-klaviyatura-${VERSION}-linux-x86_64/install-linux.sh
+             \`\`\`
+          2. \`input\` guruhi kuchga kirishi uchun bir marta tizimdan chiqib qayta kiring.
+          3. Yoqib-o'chirish: **\`Ctrl + Alt + Y\`**.
+          EOF
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --title "Yangi O'zbek Klaviaturasi ${GITHUB_REF_NAME}" \
+            --notes-file notes.md

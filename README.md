@@ -4,20 +4,33 @@ Foydalanuvchi eski yozuvda yozadi (`o'zbek`, `g'isht`, `shahar`), tizim uni darh
 
 2026-yil 21-oktabrdagi qonunga mos: yangi alifbo kuchga kirishidan (2027-04-22) oldin ishlatishga tayyor bo'lishi kerak.
 
-## O'rnatish (Windows 10 / 11)
+## O'rnatish (Windows, macOS, Linux)
 
-1. **[Eng so'nggi versiyani yuklab oling (GitHub Releases)](https://github.com/kho-ja/yangi-klaviyatura/releases/latest)** — `Yangi-Ozbek-Klaviaturasi-0.2.0-Setup.exe`.
-2. O'rnatgichni ishga tushiring va **Next → Install → Finish** bosing.
-   *(Windows SmartScreen ogohlantirish chiqarsa: **More info → Run anyway** — o'rnatgich hali pullik kod sertifikati bilan imzolanmagan.)*
-3. Agar Windows'da **Uzbek (Latin)** tili hali qo'shilmagan bo'lsa:
+**[Eng so'nggi versiyani yuklab oling (GitHub Releases)](https://github.com/kho-ja/yangi-klaviyatura/releases/latest)**
+
+### Windows 10 / 11 (`Win + Space → O'zbek (Yangi)`)
+1. `Yangi-Ozbek-Klaviaturasi-<versiya>-Setup.exe` faylini yuklab oling va **Next → Install → Finish** bosing.
+   *(Windows SmartScreen chiqarsa: **More info → Run anyway** — ochiq manbali, hali pullik sertifikatsiz.)*
+2. Agar Windows'da **Uzbek (Latin)** qo'shilmagan bo'lsa:
    **Settings → Time & Language → Language & region → Add a language → Uzbek (Latin)**.
-4. **`Win + Space`** bosib **`O'zbek (Yangi)`** klaviaturasini tanlang va bemalol yozing:
-   - `o'zbek` → `özbek`, `g'alaba` → `ğalaba` (darhol)
-   - `ozbekcha ` → `özbekça `, `ozgarmayapti ` → `özgarmayapti ` (tutuq belgisiz ham, probel bosilganda)
-   - Noto'g'ri o'zgargan so'zni qaytarish uchun probeldan keyin **`Backspace`** bosing.
+3. **`Win + Space`** bosib **`O'zbek (Yangi)`** ni tanlang.
+- **O'chirish:** **Settings → Apps → Installed apps → Yangi O'zbek Klaviaturasi → Uninstall**.
+- Batafsil: [`docs/install-windows.md`](docs/install-windows.md)
 
-**O'chirish:** **Settings → Apps → Installed apps → Yangi O'zbek Klaviaturasi → Uninstall**.
-Batafsil qo'llanma va dasturchilar uchun ko'rsatmalar: [`docs/install-windows.md`](docs/install-windows.md).
+### macOS (`CGEventTap`, `Ctrl + Option + Y`)
+1. `yangi-klaviyatura-<versiya>-macos-aarch64.tar.gz` faylini ochib `bash .../install-macos.sh` ni ishga tushiring.
+2. **System Settings → Privacy & Security → Accessibility** bo'limida `~/Library/Application Support/YangiKlaviyatura/yangi-klaviyatura-macos` ga ruxsat bering.
+- Batafsil: [`docs/install-macos.md`](docs/install-macos.md)
+
+### Linux (`evdev + uinput`, Wayland & X11, `Ctrl + Alt + Y`)
+1. `yangi-klaviyatura-<versiya>-linux-x86_64.tar.gz` faylini ochib `bash .../install-linux.sh` ni ishga tushiring (bir marta chiqib qayta kiring).
+- Batafsil: [`docs/install-linux.md`](docs/install-linux.md)
+
+### Yozish misollari
+- `o'zbek` → `özbek`, `g'alaba` → `ğalaba` (darhol)
+- `ozbekcha ` → `özbekça `, `shahar ` → `şahar `, `soch ` → `soç ` (tutuq belgisiz, probel bosilganda)
+- `5 o'clock ` → `5 o'clock ` (inglizcha so'zlar buzilmaydi)
+- Noto'g'ri o'zgargan so'zni qaytarish uchun probeldan keyin **`Backspace`** bosing.
 
 ## Qanday ishlaydi
 

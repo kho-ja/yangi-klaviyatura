@@ -84,8 +84,8 @@ impl Modifiers {
 
 pub fn run(mut state: DaemonState) {
     unsafe {
-        libc::signal(libc::SIGINT, handle_signal as usize);
-        libc::signal(libc::SIGTERM, handle_signal as usize);
+        libc::signal(libc::SIGINT, handle_signal as *const () as usize);
+        libc::signal(libc::SIGTERM, handle_signal as *const () as usize);
     }
 
     // Terminalda Enter bosib ishga tushirilganda Enter qo'yib yuborilishini kutamiz.
