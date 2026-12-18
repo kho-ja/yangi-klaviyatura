@@ -497,26 +497,28 @@ impl WordList {
             return Some((freq, true));
         }
 
-        // Tashqi qatlamdan asosga qarab, har qatlamdan ko'pi bilan bir marta.
-        const NOUN: &[&[&str]] = &[
-            &["ining", "ning", "dan", "ga", "ka", "qa", "ni", "da"],
-            &["imiz", "ingiz", "im", "ing", "si", "shi", "şi"],
-            &["lar"],
-        ];
-        const VERB: &[&[&str]] = &[
-            &["man", "san", "miz", "siz", "lar"],
+        // O'zbek agglyutinatsiya qatlamlari (tashqaridan ildizga qarab, har qatlam ko'pi bilan 1 marta):
+        // 1. Yuklamalar (particles)
+        // 2. Kelishik va shaxs-son (case / person)
+        // 3. Egalik va ko'plik (possessive / plural)
+        // 4. Zamon, sifatdosh, ravishdosh (tense / participle)
+        // 5. Bo'lishsizlik va ko'makchi (negation / aspect)
+        // 6. Nisbat va so'z yasovchi (voice / derivational)
+        const LAYERS: &[&[&str]] = &[
+            &["mikan", "dir", "kan", "chi", "çi", "ku", "mi", "ya"],
             &[
-                "votti", "yapti", "may", "gan", "di", "ib", "ish", "iş", "moq",
+                "ining", "ning", "dagi", "dan", "man", "san", "miz", "siz", "ga", "ka", "qa", "ni",
+                "da",
             ],
-            &["aver", "vor", "tir"],
-            &["la"],
+            &["imiz", "ingiz", "lar", "im", "ing", "si", "shi", "şi"],
+            &[
+                "votti", "yapti", "may", "gan", "kan", "qan", "ydi", "adi", "ish", "iş", "moq",
+                "lab", "roq", "di", "ib", "ar",
+            ],
+            &["aver", "vor", "ma"],
+            &["lashtir", "laştir", "lash", "laş", "lan", "tir", "dir", "la", "il", "in"],
         ];
-        let mut best: Option<u64> = None;
-        for layers in [NOUN, VERB, &[&["lab", "roq"]]] {
-            if let Some(freq) = self.matches_layers_freq(word, layers) {
-                best = Some(best.map_or(freq, |b| b.max(freq)));
-            }
-        }
+        let mut best: Option<u64> = self.matches_layers_freq(word, LAYERS);
         for suffix in &self.suffixes {
             if let Some(stem) = word.strip_suffix(suffix.as_str()) {
                 if stem.chars().count() >= 3 {
