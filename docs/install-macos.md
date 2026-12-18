@@ -4,21 +4,31 @@ macOS daemon `CGEventTap` orqali tizim bo'ylab ishlaydi (Safari, Chrome, Telegra
 
 ## O'rnatish
 
+### 1-usul: 1 qatorli buyruq (eng osoni — Gatekeeper ogohlantirishisiz)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/kho-ja/yangi-klaviyatura/main/scripts/get.sh | bash
+```
+
+### 2-usul: `.pkg` o'rnatgich (brauzerdan)
+
+1. [GitHub Releases](https://github.com/kho-ja/yangi-klaviyatura/releases/latest) dan `Yangi-Ozbek-Klaviaturasi-<versiya>-macos-aarch64.pkg` faylini yuklab oling va ikki marta bosing.
+2. Agar macOS Gatekeeper *"Apple could not verify…"* oynasini chiqarsa:
+   - **Done** bosing *(Move to Trash ni bosmang!)*
+   - **System Settings → Privacy & Security** → pastroq tushing → **Open Anyway** tugmasini bosing.
+3. **Continue → Install** bosing.
+
+### 3-usul: Repodan build qilish (dasturchilar uchun)
+
 ```bash
 bash scripts/install-macos.sh
 ```
 
-Skript:
-1. `yangi-klaviyatura-macos` ni release rejimda yig'adi va `~/Library/Application Support/YangiKlaviyatura/` ga nusxalaydi;
-2. `data/` (model va lug'at) bo'lsa, yoniga joylaydi;
-3. `~/Library/LaunchAgents/uz.yangi-klaviyatura.plist` orqali tizim bilan birga ishga tushishni yoqadi.
-
 ## Bir martalik ruxsat (Accessibility)
 
-macOS xavfsizlik qoidasiga ko'ra klaviatura tutqichi uchun bir marta ruxsat berish kerak:
-
-1. **System Settings → Privacy & Security → Accessibility**
-2. `+` tugmasini bosib `~/Library/Application Support/YangiKlaviyatura/yangi-klaviyatura-macos` faylini qo'shing va yoqing.
+O'rnatilgach macOS o'zi **Accessibility** oynasini ochadi:
+1. **Open System Settings** tugmasini bosing (yoki **System Settings → Privacy & Security → Accessibility**).
+2. **Yangi O'zbek Klaviaturasi** ni **ON** qiling — klaviatura darhol ishga tushadi.
 
 ## Foydalanish
 

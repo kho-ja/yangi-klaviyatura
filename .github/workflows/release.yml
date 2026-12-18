@@ -132,11 +132,15 @@ jobs:
           2. **Settings → Time & Language → Language & region → Add a language → Uzbek (Latin)**.
           3. **\`Win + Space\` → \`O'zbek (Yangi)\`** ni tanlang.
 
-          ### macOS (Apple Silicon — rasmiy \`.pkg\` o'rnatgich)
-          1. **\`Yangi-Ozbek-Klaviaturasi-${VERSION}-macos-aarch64.pkg\`** ni yuklab olib ikki marta bosing (**Continue → Install**).
-             *(Unsigned ogohlantirish chiqsa: o'ng tugma → **Open**.)*
-          2. O'rnatilgach macOS o'zi **Accessibility** oynasini ochadi — **Open System Settings** bosib **Yangi O'zbek Klaviaturasi** ni yoqing.
-          3. Yoqib-o'chirish: **\`Ctrl + Option + Y\`**.
+          ### macOS (Apple Silicon — \`CGEventTap\`)
+          - **Eng oson yo'l (Gatekeeper ogohlantirishisiz, 1 qator):**
+            \`\`\`bash
+            curl -fsSL https://raw.githubusercontent.com/kho-ja/yangi-klaviyatura/main/scripts/get.sh | bash
+            \`\`\`
+          - **Yoki \`.pkg\` faylini brauzerdan yuklab:** **\`Yangi-Ozbek-Klaviaturasi-${VERSION}-macos-aarch64.pkg\`** ni ikki marta bosing.
+            - *macOS Gatekeeper "Apple could not verify…" oynasini chiqarsa:* **Done** bosing *(Move to Trash emas!)* → **System Settings → Privacy & Security** → pastda **Open Anyway** bosing.
+          - O'rnatilgach macOS o'zi **Accessibility** oynasini ochadi — **Open System Settings** bosib **Yangi O'zbek Klaviaturasi** ni yoqing.
+          - Yoqib-o'chirish: **\`Ctrl + Option + Y\`**.
 
           ### Linux (x86_64, Wayland & X11)
           - **Ubuntu / Debian / Mint (1-klik \`.deb\`):** **\`yangi-klaviyatura_${VERSION}_amd64.deb\`** ni yuklab olib oching (yoki \`sudo apt install ./yangi-klaviyatura_${VERSION}_amd64.deb\`).

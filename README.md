@@ -17,9 +17,14 @@ Foydalanuvchi eski yozuvda yozadi (`o'zbek`, `g'isht`, `shahar`), tizim uni darh
 - **O'chirish:** **Settings → Apps → Installed apps → Yangi O'zbek Klaviaturasi → Uninstall**.
 - Batafsil: [`docs/install-windows.md`](docs/install-windows.md)
 
-### macOS (Apple Silicon — rasmiy `.pkg` o'rnatgich)
-1. `Yangi-Ozbek-Klaviaturasi-<versiya>-macos-aarch64.pkg` faylini yuklab olib ikki marta bosing (**Continue → Install**). *(Ogohlantirish chiqsa: o'ng tugma → **Open**.)*
-2. O'rnatilgach macOS o'zi **Accessibility** oynasini ochadi — **Open System Settings** bosib **Yangi O'zbek Klaviaturasi** ni yoqing.
+### macOS (Apple Silicon — `CGEventTap`)
+- **Eng oson yo'l (Gatekeeper ogohlantirishisiz, 1 qator):**
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/kho-ja/yangi-klaviyatura/main/scripts/get.sh | bash
+  ```
+- **Yoki `.pkg` faylini brauzerdan yuklab:** `Yangi-Ozbek-Klaviaturasi-<versiya>-macos-aarch64.pkg` ni ikki marta bosing.
+  - *macOS Gatekeeper "could not be verified / 検証できませんでした" oynasini chiqarsa:* **Done (完了)** bosing → **System Settings → Privacy & Security** → pastda **Open Anyway (このまま開く)** bosing.
+- O'rnatilgach macOS o'zi **Accessibility** oynasini ochadi — **Open System Settings** bosib **Yangi O'zbek Klaviaturasi** ni yoqing.
 - Yoqib-o'chirish: **`Ctrl + Option + Y`** | Batafsil: [`docs/install-macos.md`](docs/install-macos.md)
 
 ### Linux (`evdev + uinput`, Wayland & X11)
