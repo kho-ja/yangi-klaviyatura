@@ -11,3 +11,5 @@ crate-type = ["rlib", "staticlib"]
 [dependencies]
 yangi-klaviyatura-core = { path = "../core" }
 flate2 = "1"
+fst = { version = "0.4", default-features = false }
+memmap2 = "0.9"

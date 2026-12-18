@@ -9,7 +9,7 @@
 //!    - **tutuq belgisi qo'shish**: foydalanuvchi belgini tashlab yozsa
 //!      (`ozbek`), model to'g'rilaydi (`özbek`). Qaror lug'at + bigram
 //!      chastotasiga asoslanadi.
-//!    - **`sh`/`ch` → `ş`/`ç`**: faqat lug'atda tanilgan o'zbek so'zlarida.
+//!    - **`sh`/`ch` → `ş`/`ç`**: inglizcha istisnolar va koddan tashqari.
 //!      Chet el so'zlari (`shell`, `search`) tegilmaydi.
 //!
 //! Model yo'q bo'lsa ham yadro ishlaydi — faqat aniq qoidalar bilan.
@@ -47,9 +47,10 @@ const LEXICON_BONUS: f64 = 6.0;
 const BUILTIN_REJECT: &str = include_str!("../data/english_apostrophe.txt");
 
 /// Kod bilan keladigan inglizcha istisnolar to'plami.
-fn builtin_reject() -> HashSet<String> {
+pub(crate) fn builtin_reject() -> HashSet<String> {
     BUILTIN_REJECT
         .lines()
+        .chain(["shell", "search", "push", "check"])
         .map(|line| normalize_apostrophes(line.trim().to_lowercase().as_str()))
         .filter(|word| !word.is_empty() && !word.starts_with('#'))
         .collect()
@@ -97,6 +98,9 @@ pub struct Engine {
     reject: HashSet<String>,
     /// Joriy so'z holati.
     word: WordState,
+    // URL yoki identifikator bo‘laklarini bo‘shliqqacha o‘zgartirmaymiz.
+    protected_token: bool,
+    after_dot: bool,
     /// Oldingi yakunlangan so'z — bigram konteksti uchun.
     prev_word_id: Option<u32>,
     /// Model qatlami yoqilganmi.
@@ -129,6 +133,8 @@ impl Engine {
             lexicon: None,
             reject: builtin_reject(),
             word: WordState::default(),
+            protected_token: false,
+            after_dot: false,
             prev_word_id: None,
             model_enabled: true,
             auto_capitalize: false,
@@ -158,6 +164,8 @@ impl Engine {
         self.model_enabled = enabled;
         if !enabled {
             self.word = WordState::default();
+        self.protected_token = false;
+        self.after_dot = false;
             self.last_edit = None;
         }
     }
@@ -176,17 +184,26 @@ impl Engine {
     /// (so'zlar soni, suffix qoidalari soni).
     pub fn resources_info(&self) -> (usize, usize) {
         (
-            self.lexicon.as_ref().map(|l| l.words.len()).unwrap_or(0),
+            self.lexicon.as_ref().map(|l| l.len()).unwrap_or(0),
             self.lexicon.as_ref().map(|l| l.suffixes.len()).unwrap_or(0),
         )
+    }
+
+    /// Yuklangan lug'at `mmap` binar formatdami (`lexicon.bin`).
+    pub fn lexicon_is_mmap(&self) -> bool {
+        self.lexicon.as_ref().is_some_and(|l| l.is_mmap())
     }
 
     /// Model va lug'atni yuklash (yo'qlari bo'lsa `false` — faqat aniq
     /// qoidalar bilan ishlayveradi).
     ///
+    /// `lexicon_path` `lexicon.bin` bo'lsa yoki shu katalogda `lexicon.bin`
+    /// mavjud bo'lsa, u read-only `mmap` orqali afzal yuklanadi; aks holda
+    /// matnli `lexicon.txt` ga orqaga qaytadi.
+    ///
     /// `suffix_path` — qo'shimchalar ro'yxati: odatda `suffixes.txt`
-    /// (korpusdan hisoblangan), meros sifatida hunspell `.aff` ham qabul
-    /// qilinadi. Berilsa, hosila shakllar ham tanib olinadi
+    /// (korpusdan hisoblangan). Hunspell .aff e'tiborga olinmaydi.
+    /// Ichki qoidalar faylsiz ham hosila shakllarni taniydi
     /// ("töğrilashining" → asos "töğrilash" lug'atda ✓).
     pub fn load_resources(
         &mut self,
@@ -198,21 +215,47 @@ impl Engine {
         let Ok(model) = NgramModel::load(model_path) else {
             return false;
         };
-        let Ok(mut words) = lexicon::load_word_list(lexicon_path) else {
-            return false;
-        };
         if let Some(rp) = reject_path {
             if let Ok(r) = lexicon::load_word_list(rp) {
                 self.reject.extend(r);
             }
         }
-        prune_english_artifacts(&mut words, &self.reject);
         let suffixes = match suffix_path {
             Some(sp) if sp.exists() => lexicon::load_suffixes(sp).unwrap_or_default(),
             _ => Vec::new(),
         };
+
+        let sibling_bin = lexicon_path
+            .parent()
+            .map(|dir| dir.join("lexicon.bin"))
+            .filter(|p| p != lexicon_path && p.exists());
+
+        let wordlist = if lexicon::is_binary_lexicon(lexicon_path) {
+            match lexicon::WordList::load_binary(lexicon_path, suffixes) {
+                Ok(wl) => wl,
+                Err(_) => return false,
+            }
+        } else if let Some(bin_path) = sibling_bin {
+            match lexicon::WordList::load_binary(&bin_path, suffixes.clone()) {
+                Ok(wl) => wl,
+                Err(_) => {
+                    let Ok(mut words) = lexicon::load_word_list(lexicon_path) else {
+                        return false;
+                    };
+                    prune_english_artifacts(&mut words, &self.reject);
+                    lexicon::WordList::new(words, suffixes)
+                }
+            }
+        } else {
+            let Ok(mut words) = lexicon::load_word_list(lexicon_path) else {
+                return false;
+            };
+            prune_english_artifacts(&mut words, &self.reject);
+            lexicon::WordList::new(words, suffixes)
+        };
+
         self.model = Some(model);
-        self.lexicon = Some(lexicon::WordList::new(words, suffixes));
+        self.lexicon = Some(wordlist);
         true
     }
 
@@ -222,6 +265,20 @@ impl Engine {
     /// kerak bo'lsa so'z `Replace` buyrug'i bilan almashtiriladi.
     pub fn push(&mut self, ch: char) -> Vec<Output> {
         let mut out = Vec::with_capacity(2);
+        // Nuqtadan keyin harf kelsa, oldingi qism domen nomi bo'lishi mumkin.
+        if self.after_dot && ch.is_ascii_alphanumeric() {
+            self.protected_token = true;
+            if let Some(edit) = self.last_edit.take().filter(|e| e.fresh && e.trailing == ".") {
+                out.push(Output::Replace {
+                    delete_before: edit.updated.chars().count() + 1,
+                    text: edit.original + ".",
+                });
+            }
+        }
+        self.after_dot = ch == '.' && !self.word.raw.is_empty();
+        if ch.is_ascii_digit() || "_/@#=+&%$*|~^<>\\".contains(ch) {
+            self.protected_token = true;
+        }
         // Yangi belgi kiritildi — avvalgi tahrir endi qaytarib bo'lmaydi.
         self.mark_stale();
         if is_word_char(ch) {
@@ -235,6 +292,9 @@ impl Engine {
             // belgisini chiqaramiz (tartib muhim: avval so'z almashtiriladi).
             if let Some(o) = self.finalize_word() {
                 out.push(o);
+            }
+            if ch.is_whitespace() {
+                self.protected_token = false;
             }
             // Chegara belgisi tahdirning keyingi qismi bo'ladi — undo
             // hisobiga olinadi (kursor so'zdan keyingi belgi orqasida).
@@ -269,6 +329,7 @@ impl Engine {
     /// noto'g'ri miqdorda o'chiradi (bu "uzun so'zlarda qotib qolish"
     /// belgisining asosiy sababi edi).
     pub fn backspace(&mut self) {
+        self.after_dot = false;
         self.mark_stale();
         // Qoidalar holati ham tozalanadi — aks holda o'chirilgan `o`/`g`
         // eslab qoladi va keyingi apostrof noto'g'ri konvertatsiya qiladi.
@@ -288,31 +349,45 @@ impl Engine {
         self.mark_stale();
         self.rules.reset();
         self.word = WordState::default();
+        self.protected_token = false;
+        self.after_dot = false;
         self.prev_word_id = None;
         self.sentence_start = true;
     }
 
     /// So'z chegarasidagi natijani holatni o'zgartirmasdan hisoblaydi (TSF preview uchun).
     pub fn preview_word(&self, raw: &str) -> String {
-        if raw.is_empty() {
-            return String::new();
+        self.resolve_word(raw, &yangi_klaviyatura_core::process(raw)).0
+    }
+
+    fn resolve_word(&self, raw: &str, emitted: &str) -> (String, Option<u32>) {
+        let lower = raw.to_lowercase();
+        let mixed_case = raw.chars().skip(1).any(|c| c.is_uppercase())
+            && raw.chars().any(|c| c.is_lowercase());
+        if mixed_case
+            || !raw.chars().all(is_word_char)
+            || lower.starts_with("http")
+            || lower.starts_with("www")
+        {
+            return (raw.to_owned(), None);
         }
-        let emitted = yangi_klaviyatura_core::process(raw);
-        if emitted != raw && self.is_english_word(raw) {
-            return raw.to_string();
+        let id = |word: &str| self.model.as_ref().and_then(|m| m.id(word));
+        if self.is_english_word(raw) {
+            return (raw.to_owned(), id(&lower));
         }
-        let chosen = self.decide(raw).unwrap_or(emitted);
-        match_capitalization(raw, &chosen)
+        let Some(word) = self.decide(&lower) else {
+            return (emitted.to_owned(), id(&emitted.to_lowercase()));
+        };
+        // Model lug'atida sh/ch saqlanadi.
+        let context = id(&word);
+        (match_capitalization(raw, &convert_digraphs(&word)), context)
     }
 
     /// So'zni yakunlab, bigram kontekstini (`prev_word_id`) yangilaydi (TSF commit uchun).
     pub fn commit_word(&mut self, raw: &str) -> String {
-        let chosen = self.preview_word(raw);
+        let (chosen, id) = self.resolve_word(raw, &yangi_klaviyatura_core::process(raw));
         if !chosen.is_empty() {
-            self.prev_word_id = self
-                .model
-                .as_ref()
-                .and_then(|m| m.id(&chosen.to_lowercase()));
+            self.prev_word_id = id;
             self.sentence_start = false;
         }
         chosen
@@ -344,6 +419,7 @@ impl Engine {
         // Faqat bittasini o'chiramiz va tahdirni saqlab qolamiz — keyingi
         // backspace so'zni qaytaradi.
         if !edit.trailing.is_empty() {
+            self.after_dot = false;
             edit.trailing.pop();
             self.last_edit = Some(edit);
             return Some(Output::Replace {
@@ -404,6 +480,12 @@ impl Engine {
         let emitted = std::mem::take(&mut self.word.emitted);
         self.word.spans.clear();
 
+        if self.protected_token {
+            self.prev_word_id = None;
+            self.sentence_start = false;
+            return (raw != emitted).then(|| replace_tail(&emitted, &raw));
+        }
+
         // Inglizcha so'z mexanik qoida bilan buzilgan bo'lsa — asl holiga
         // qaytaramiz (ADR-0006). Bu model qarori emas, mexanik qoidaning
         // istisnosi: shuning uchun model o'chirilgan bo'lsa ham ishlaydi.
@@ -416,19 +498,11 @@ impl Engine {
             return Some(replace_tail(&emitted, &raw));
         }
 
-        // Model qarori bo'lmasa ham T11 katta harfni qo'llashi mumkin.
-        let mut chosen = self.decide(&raw).unwrap_or_else(|| emitted.clone());
-        // Model qarori faqat kichik harfli shaklni qaytaradi — kirishdagi
-        // katta-kichik harflarni tiklaymiz ("O'zbek" → "Özbek").
-        chosen = match_capitalization(&raw, &chosen);
+        let (mut chosen, id) = self.resolve_word(&raw, &emitted);
+        self.prev_word_id = id;
         if self.auto_capitalize && self.sentence_start {
             chosen = uppercase_first(&chosen);
         }
-
-        self.prev_word_id = self
-            .model
-            .as_ref()
-            .and_then(|m| m.id(&chosen.to_lowercase()));
 
         // So'z yakunlandi. Agar undan keyin `.`, `!`, `?` yoki newline
         // bo'lsa `push` bu holatni yana true qiladi.
@@ -469,26 +543,8 @@ impl Engine {
         if !self.model_enabled {
             return None;
         }
-        // Model kichik harf bilan ishlaydi — nomzodlar ham shu fazoda
-        // yaratiladi, katta harf keyin tiklanadi.
-        let lower = raw.to_lowercase();
-
-        // Apostrof bor bo'lsa — qoida mexanik: foydalanuvchi belgini
-        // qo'ydi, demak u to'g'ri joyda (o'zbekcha matnda apostrof faqat
-        // glottal belgini bildiradi). Model bu yerda faqat sh/ch'ni hal qiladi.
-        let has_apostrophe = lower.chars().any(|c| normalize::is_apostrophe(c));
-
-        // Inglizcha ro'yxatdagi apostrofsiz so'zlarga (masalan `golang`, `shell`)
-        // model bosqichida tegmaymiz (ADR-0006: 0% xato).
-        if !has_apostrophe && self.reject.contains(&lower) {
-            return None;
-        }
-
-        let candidates: Vec<String> = if has_apostrophe {
-            vec![to_new_alphabet(&lower)]
-        } else {
-            task1_candidates(&lower)
-        };
+        // Belgilangan ö/ğ o'zgarmaydi, faqat qolgan o/g uchun variantlar tuziladi.
+        let candidates = task1_candidates(&to_new_alphabet(raw));
 
         // Model yoki lug'at yo'q — aniq qoidalardan tashqari hech narsa
         // qilmaymiz.
@@ -496,50 +552,59 @@ impl Engine {
             return None;
         }
 
-        let mut best: Option<(f64, String)> = None;
+        let mut best: Option<(f64, u64, bool, String)> = None;
         for cand in &candidates {
             let mut score = 0.0;
-            if let Some(lex) = &self.lexicon {
-                if lex.contains_form(cand) {
-                    score += LEXICON_BONUS;
+            let lex_match = self.lexicon.as_ref().and_then(|lex| {
+                let raw_hit = lex.form_frequency(cand);
+                if cand.contains("sh") || cand.contains("ch") {
+                    let dig_hit = lex.form_frequency(&convert_digraphs(cand));
+                    match (raw_hit, dig_hit) {
+                        (Some((f1, e1)), Some((f2, e2))) => {
+                            if (e2 && !e1) || (e1 == e2 && f2 > f1) {
+                                Some((f2, e2))
+                            } else {
+                                Some((f1, e1))
+                            }
+                        }
+                        (a, b) => a.or(b),
+                    }
+                } else {
+                    raw_hit
                 }
-            }
+            });
+            let (lex_freq, is_exact) = match lex_match {
+                Some((freq, exact)) => {
+                    score += LEXICON_BONUS;
+                    (freq, exact)
+                }
+                None => (0, false),
+            };
+            let model_id = self.model.as_ref().and_then(|m| m.id(cand));
             if let Some(m) = &self.model {
-                score += m.log_prob(m.id(cand), self.prev_word_id);
+                score += m.log_prob(model_id, self.prev_word_id);
+            }
+            // Model yo'q yoki nomzod modelda OOV bo'lsa, chastotali lug'at
+            // `(o, ö)` / `(g, ğ)` to'qnashuvlarini korpus chastotasi bilan hal qiladi.
+            if is_exact && lex_freq > 1 && model_id.is_none() {
+                score += (lex_freq as f64).ln();
             }
             let better = match &best {
-                Some((bs, _)) => score > *bs,
+                Some((bs, b_freq, b_exact, _)) => {
+                    score > *bs
+                        || (score == *bs
+                            && ((is_exact && !*b_exact)
+                                || (is_exact == *b_exact && lex_freq > *b_freq)))
+                }
                 None => true,
             };
             if better {
-                best = Some((score, cand.clone()));
+                best = Some((score, lex_freq, is_exact, cand.clone()));
             }
         }
 
-        let (_, chosen) = best?;
-        Some(self.apply_digraphs(&chosen))
-    }
-
-    /// `sh` → `ş`, `ch` → `ç` — faqat lug'atda tanilgan o'zbek so'zlarida.
-    fn apply_digraphs(&self, word: &str) -> String {
-        if !word.contains("sh") && !word.contains("ch") {
-            return word.to_string();
-        }
-        // Chet el so'zlarini tegmashlik (ingliz reject ro'yxati).
-        if self.reject.contains(word) {
-            return word.to_string();
-        }
-        let converted = convert_digraphs(word);
-        let known = self
-            .lexicon
-            .as_ref()
-            .map(|lex| lex.contains_form(word) || lex.contains_form(&converted))
-            .unwrap_or(false);
-        if known {
-            converted
-        } else {
-            word.to_string()
-        }
+        let (_, _, _, chosen) = best?;
+        Some(chosen)
     }
 }
 
@@ -612,6 +677,16 @@ fn prune_english_artifacts(words: &mut HashSet<String>, reject: &HashSet<String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exact_word_wins_a_tie_with_a_derived_form() {
+        let mut engine = Engine::new();
+        engine.lexicon = Some(lexicon::WordList::new(
+            ["qoy", "qöyaver"].map(String::from).into(),
+            vec![],
+        ));
+        assert_eq!(engine.preview_word("qoyaver"), "qöyaver");
+    }
 
     /// Test uchun lug'at — **yangi alifbo shaklida** (qaror fazosi shunday:
     /// nomzodlar hech qachon eski yozuvda bo'lmaydi).
@@ -831,7 +906,50 @@ mod tests {
     }
 
     #[test]
-    fn digraph_converted_only_for_known_words() {
+    fn unknown_words_and_identifiers() {
+        let mut e = Engine::new();
+        e.lexicon = Some(lexicon());
+        assert_eq!(e.preview_word("ishlavotti"), "işlavotti");
+        for token in [
+            "shahar.com", "https://shahar.uz", "www.shahar", "shaharId",
+            "new_shahar", "shahar2", "shahar+", "httpshell",
+        ] {
+            assert_eq!(e.preview_word(token), token);
+            let input = format!("{token} ");
+            assert_eq!(apply(&input, &mut e), input);
+        }
+        let input = "https://shahar.uz/new_shahar2 ishlavotti. ";
+        assert_eq!(apply(input, &mut e), "https://shahar.uz/new_shahar2 işlavotti. ");
+    }
+
+    #[test]
+    fn partial_marks() {
+        let mut e = Engine::new();
+        e.lexicon = Some(lexicon::WordList::new(HashSet::from(["töğriladi".into()]), vec![]));
+        assert_eq!(e.preview_word("tog'riladi"), "töğriladi");
+    }
+
+    #[test]
+    fn context_survives_digraphs() {
+        let mut counts = ngram::TrainCounter::new();
+        counts.push_line(&["shunchaki".into(), "öt".into()]);
+        for _ in 0..5 {
+            counts.push_line(&["ot".into()]);
+        }
+        let path = std::env::temp_dir().join(format!("t14-{}.bin", std::process::id()));
+        counts.save(&path, 1, 1).unwrap();
+        let model = NgramModel::load(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        let mut e = Engine::with_model(model, HashSet::from(["shunchaki".into()]));
+        assert_eq!(e.preview_word("ot"), "ot");
+        assert_eq!(e.commit_word("Shunchaki"), "Şunçaki");
+        assert_eq!(e.preview_word("ot"), "öt");
+        e.reset_context();
+        assert_eq!(apply("shunchaki ot ", &mut e), "şunçaki öt ");
+    }
+
+    #[test]
+    fn digraph_replaces_whole_word() {
         let mut e = Engine::new();
         e.lexicon = Some(lexicon());
         for c in "shahar".chars() {
@@ -965,5 +1083,111 @@ mod tests {
         screen.pop();
         assert_eq!(screen, "");
         assert_eq!(apply("ozbek ", &mut e), "özbek ");
+    }
+
+    #[test]
+    fn frequency_weighted_binary_lexicon_disambiguates_o_and_oe() {
+        let entries = std::collections::BTreeMap::from([
+            ("ozbek".to_string(), 10u64),
+            ("qoy".to_string(), 5),
+            ("qöy".to_string(), 400),
+            ("yozib".to_string(), 1434),
+            ("yözib".to_string(), 2),
+            ("özbek".to_string(), 5000),
+            ("özgar".to_string(), 800),
+            ("öyla".to_string(), 600),
+        ]);
+        let path = std::env::temp_dir().join(format!(
+            "t16-freq-disambig-{}.bin",
+            std::process::id()
+        ));
+        lexicon::write_binary_lexicon(&entries, &path).unwrap();
+
+        {
+            let mut e = Engine::new();
+            e.lexicon = Some(lexicon::WordList::load_binary(&path, vec![]).unwrap());
+            assert!(e.lexicon_is_mmap());
+            assert_eq!(e.preview_word("yozib"), "yozib");
+            assert_eq!(e.preview_word("ozbek"), "özbek");
+            assert_eq!(e.preview_word("ozgar"), "özgar");
+            assert_eq!(e.preview_word("oylamay"), "öylamay");
+            assert_eq!(e.preview_word("qoy"), "qöy");
+        }
+
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn load_resources_prefers_binary_lexicon_without_lexicon_txt() {
+        let dir = std::env::temp_dir().join(format!(
+            "t16-bin-only-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut counts = ngram::TrainCounter::new();
+        for _ in 0..50 {
+            counts.push_line(&["yozib".into(), "özbek".into(), "özgar".into(), "qöy".into()]);
+        }
+        let model_path = dir.join("model.bin");
+        counts.save(&model_path, 1, 1).unwrap();
+
+        let entries = std::collections::BTreeMap::from([
+            ("qöy".to_string(), 400u64),
+            ("yozib".to_string(), 1434),
+            ("özbek".to_string(), 5000),
+            ("özgar".to_string(), 800),
+            ("öyla".to_string(), 600),
+        ]);
+        let bin_path = dir.join("lexicon.bin");
+        lexicon::write_binary_lexicon(&entries, &bin_path).unwrap();
+        assert!(!dir.join("lexicon.txt").exists());
+
+        {
+            let mut e = Engine::new();
+            assert!(e.load_resources(&model_path, &bin_path, None, None));
+            assert!(e.lexicon_is_mmap());
+            assert_eq!(e.resources_info().0, 5);
+            assert_eq!(e.preview_word("yozib"), "yozib");
+            assert_eq!(e.preview_word("ozbek"), "özbek");
+            assert_eq!(e.preview_word("ozgar"), "özgar");
+            assert_eq!(e.preview_word("oylamay"), "öylamay");
+            assert_eq!(e.preview_word("qoy"), "qöy");
+
+            // `lexicon.txt` yo'q bo'lsa ham, unga ishora qilinganda qo'shni `lexicon.bin` yuklanadi.
+            let mut e2 = Engine::new();
+            assert!(e2.load_resources(&model_path, &dir.join("lexicon.txt"), None, None));
+            assert!(e2.lexicon_is_mmap());
+            assert_eq!(e2.preview_word("yozib"), "yozib");
+        }
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn load_resources_falls_back_to_lexicon_txt_when_bin_absent() {
+        let dir = std::env::temp_dir().join(format!(
+            "t16-txt-fallback-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut counts = ngram::TrainCounter::new();
+        counts.push_line(&["özbek".into(), "yozib".into()]);
+        let model_path = dir.join("model.bin");
+        counts.save(&model_path, 1, 1).unwrap();
+
+        let txt_path = dir.join("lexicon.txt");
+        std::fs::write(&txt_path, "özbek\nyozib\n").unwrap();
+        assert!(!dir.join("lexicon.bin").exists());
+
+        let mut e = Engine::new();
+        assert!(e.load_resources(&model_path, &txt_path, None, None));
+        assert!(!e.lexicon_is_mmap());
+        assert_eq!(e.resources_info().0, 2);
+        assert_eq!(e.preview_word("ozbek"), "özbek");
+        assert_eq!(e.preview_word("yozib"), "yozib");
+
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -7,3 +7,6 @@
 pub mod action;
 pub mod cli;
 pub mod settings;
+
+#[cfg(any(unix, test))]
+pub mod instance;

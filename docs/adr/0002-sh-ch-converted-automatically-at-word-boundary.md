@@ -25,3 +25,5 @@ who wants a specific `ş`/`ç` without waiting for the boundary.
 - The shipped dictionary therefore becomes a product dependency: it must be regenerated from
   CC/GPL-licensed sources (the spike's `uzbek_words.txt` has no upstream license and must not ship).
 - The English reject list stays in the pipeline as a safety net.
+
+_Amended by T14 (#17): `sh`/`ch` → `ş`/`ç` converts by default at word boundary for Uzbek text (including agglutinative and colloquial forms not listed verbatim in the lexicon) while skipping `english_reject` entries, URLs/domains, and code identifiers, preserving 0 % false positives on the 10k English benchmark._
