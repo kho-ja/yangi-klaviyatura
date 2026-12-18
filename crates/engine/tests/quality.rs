@@ -150,6 +150,11 @@ fn english_revert_quality() {
 
     // Apostrofli inglizcha va o'zbekcha misollar.
     for (input, expected) in [
+        ("tog'riladi ", "töğriladi "),
+        ("ozgartirish ", "özgartiriş "),
+        ("yaxshilab ", "yaxşilab "),
+        ("yaxshiroq ", "yaxşiroq "),
+        ("ishlavotti ", "işlavotti "),
         ("5 o'clock ", "5 o'clock "),
         ("O'Brien ", "O'Brien "),
         ("g'day ", "g'day "),
