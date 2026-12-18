@@ -24,11 +24,19 @@ curl -fsSL https://raw.githubusercontent.com/kho-ja/yangi-klaviyatura/main/scrip
 bash scripts/install-macos.sh
 ```
 
-## Bir martalik ruxsat (Accessibility)
+## Bir martalik ruxsatlar (Accessibility va Input Monitoring)
 
-O'rnatilgach macOS o'zi **Accessibility** oynasini ochadi:
-1. **Open System Settings** tugmasini bosing (yoki **System Settings → Privacy & Security → Accessibility**).
-2. **Yangi O'zbek Klaviaturasi** ni **ON** qiling — klaviatura darhol ishga tushadi.
+O'rnatilgach macOS xavfsizlik qoidasiga ko'ra quyidagi ruxsatlarni yoqing:
+
+1. **Accessibility (majburiy):**
+   **System Settings → Privacy & Security → Accessibility**
+   - **`Yangi O'zbek Klaviaturasi`** ni **ON** qiling.
+   - Ro'yxatda yo'q bo'lsa **`+`** bosib **Applications** papkasidan **`Yangi O'zbek Klaviaturasi`** ni tanlang.
+2. **Input Monitoring (agar ro'yxatda ko'rinsa):**
+   **System Settings → Privacy & Security → Input Monitoring**
+   - **`Yangi O'zbek Klaviaturasi`** ko'rinsa, uni ham **ON** qiling.
+
+Ruxsat yoqilgandan **2 soniya** ichida daemon o'zi avtomatik ishga tushadi (qayta ishga tushirish shart emas).
 
 ## Foydalanish
 

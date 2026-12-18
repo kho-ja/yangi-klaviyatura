@@ -24,7 +24,10 @@ Foydalanuvchi eski yozuvda yozadi (`o'zbek`, `g'isht`, `shahar`), tizim uni darh
   ```
 - **Yoki `.pkg` faylini brauzerdan yuklab:** `Yangi-Ozbek-Klaviaturasi-<versiya>-macos-aarch64.pkg` ni ikki marta bosing.
   - *macOS Gatekeeper "could not be verified / 検証できませんでした" oynasini chiqarsa:* **Done (完了)** bosing → **System Settings → Privacy & Security** → pastda **Open Anyway (このまま開く)** bosing.
-- O'rnatilgach macOS o'zi **Accessibility** oynasini ochadi — **Open System Settings** bosib **Yangi O'zbek Klaviaturasi** ni yoqing.
+- **macOS ruxsatlari (bir marta):**
+  1. **System Settings → Privacy & Security → Accessibility** → **`Yangi O'zbek Klaviaturasi`** ni **ON** qiling *(ro'yxatda yo'q bo'lsa `+` bosib **Applications** papkasidan tanlang)*.
+  2. **System Settings → Privacy & Security → Input Monitoring** → agar **`Yangi O'zbek Klaviaturasi`** ko'rinsa, uni ham **ON** qiling.
+  3. Ruxsat yoqilgach **2 soniya** ichida klaviatura o'zi avtomatik faollashadi.
 - Yoqib-o'chirish: **`Ctrl + Option + Y`** | Batafsil: [`docs/install-macos.md`](docs/install-macos.md)
 
 ### Linux (`evdev + uinput`, Wayland & X11)
