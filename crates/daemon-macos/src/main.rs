@@ -16,8 +16,9 @@ fn main() {
         return;
     }
 
-    let mut cfg = cli::load_launch_config(&args);
-    if cli::maybe_run_selftest(&args, &mut cfg) {
+    if cli::is_selftest(&args) {
+        let mut cfg = cli::load_launch_config(&args);
+        cli::maybe_run_selftest(&args, &mut cfg);
         return;
     }
 
@@ -26,6 +27,7 @@ fn main() {
         let Some(_guard) = yangi_klaviyatura_daemon_common::instance::start() else {
             return;
         };
+        let cfg = cli::load_launch_config(&args);
         let debug = cfg.debug;
         let state = cli::init_daemon_state("macOS daemon (CGEventTap)", "Ctrl+Option+Y", cfg);
         if debug {
@@ -37,7 +39,6 @@ fn main() {
 
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = cfg;
         eprintln!("yangi-klaviyatura-macos faqat macOS'da ishlaydi (--selftest bundan mustasno).");
         std::process::exit(1);
     }

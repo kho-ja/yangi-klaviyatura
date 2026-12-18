@@ -1,9 +1,11 @@
+//! Unix daemonlar uchun yakka nusxa (`flock`) qulfi.
+
 use std::fs::{File, TryLockError};
 use std::io;
 use std::path::Path;
 
-/// Keep the descriptor alive for the entire event loop. Never unlink the
-/// file on exit, as another process could already hold its inode.
+/// Fayl deskriptorini butun event loop davomida ochiq saqlang. Chiqishda
+/// qulf faylini o'chirmang — aks holda boshqa jarayon uning inode'ini ushlab qolishi mumkin.
 #[cfg(unix)]
 pub fn start() -> Option<File> {
     let path = crate::settings::settings_path().with_file_name("daemon.lock");

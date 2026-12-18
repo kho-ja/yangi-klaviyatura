@@ -333,15 +333,37 @@ pub fn build_lexicon_entries<'a>(
     (entries, stats)
 }
 
+/// Katalogdan ustuvor tartibda lug'at faylini topadi (`lexicon.bin` ustuvor).
+pub fn find_lexicon_path(data_dir: &Path) -> Option<std::path::PathBuf> {
+    [
+        "lexicon.bin",
+        "lexicon.txt",
+        "uzbek_words.txt",
+        "lexicon-new.txt",
+    ]
+    .iter()
+    .map(|name| data_dir.join(name))
+    .find(|path| path.exists())
+}
+
 /// Tartiblangan `(so'z -> chastota)` xaritasini `lexicon.bin` (`YKLX` + `fst::Map`)
-/// formatida diskka yozadi.
+/// formatida diskka atomik tarzda (vaqtinchalik fayl → `rename`) yozadi.
 pub fn write_binary_lexicon(entries: &BTreeMap<String, u64>, out_path: &Path) -> io::Result<u64> {
     if let Some(parent) = out_path.parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent)?;
         }
     }
-    let file = File::create(out_path)?;
+    let tmp_name = format!(
+        "{}.tmp.{}",
+        out_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("lexicon.bin"),
+        std::process::id()
+    );
+    let tmp_path = out_path.with_file_name(tmp_name);
+    let file = File::create(&tmp_path)?;
     let mut writer = BufWriter::with_capacity(1 << 20, file);
     writer.write_all(&BINARY_MAGIC)?;
     writer.write_all(&[BINARY_VERSION, 0, 0, 0])?;
@@ -355,7 +377,10 @@ pub fn write_binary_lexicon(entries: &BTreeMap<String, u64>, out_path: &Path) ->
     }
     let mut writer = builder.into_inner().map_err(io::Error::other)?;
     writer.flush()?;
-    drop(writer);
+    let file = writer.into_inner().map_err(|e| e.into_error())?;
+    file.sync_all()?;
+    drop(file);
+    std::fs::rename(&tmp_path, out_path)?;
     Ok(std::fs::metadata(out_path)?.len())
 }
 

@@ -39,4 +39,4 @@ Foydalanuvchi sozlaydigan qo'shimcha tugma kombinatsiyasi — masalan, Shift+x �
 _Avoid_: remap, hotstring
 
 **Lug'at**:
-So'zlarni tanib, konvertatsiya qilish uchun ishlatiladigan so'z ro'yxati. Model qatlamida ishlatiladi: `sh`/`ch` konvertatsiyasi faqat lug'atda tanilgan so'zlarda bajariladi — shuning uchun chet el so'zlari (`shell`, `search`) tegilmaydi.
+So'zlarni tanib, tutuq belgisini tiklash va chastota bo'yicha farqlash uchun ishlatiladigan so'z ro'yxati (`lexicon.bin` / `lexicon.txt`). Chet el so'zlari (`shell`, `search`), URL va kod identifikatorlari alohida himoya ro'yxati orqali tegilmay qoladi (ADR-0002 tuzatishi, T14).
