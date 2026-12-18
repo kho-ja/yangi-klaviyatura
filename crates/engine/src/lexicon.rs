@@ -536,8 +536,8 @@ impl WordList {
             &["imiz", "ingiz", "im", "ing", "si", "shi", "şi"],
             &["lar"],
             &[
-                "votti", "yapti", "may", "gan", "kan", "qan", "ydi", "adi", "ish", "iş", "moq",
-                "lab", "roq", "pti", "bdi", "di", "ib", "ar",
+                "votti", "yapti", "ipti", "ibdi", "may", "gan", "kan", "qan", "ydi", "adi", "ish",
+                "iş", "moq", "lab", "roq", "pti", "bdi", "di", "ib", "ar",
             ],
             &["aver", "vor", "ma"],
             &["lashtir", "laştir", "lash", "laş", "lan", "tir", "dir", "la", "il", "in"],
