@@ -9,7 +9,7 @@
 //!    - **tutuq belgisi qo'shish**: foydalanuvchi belgini tashlab yozsa
 //!      (`ozbek`), model to'g'rilaydi (`özbek`). Qaror lug'at + bigram
 //!      chastotasiga asoslanadi.
-//!    - **`sh`/`ch` → `ş`/`ç`**: faqat lug'atda tanilgan o'zbek so'zlarida.
+//!    - **`sh`/`ch` → `ş`/`ç`**: inglizcha istisnolar va koddan tashqari.
 //!      Chet el so'zlari (`shell`, `search`) tegilmaydi.
 //!
 //! Model yo'q bo'lsa ham yadro ishlaydi — faqat aniq qoidalar bilan.
@@ -50,6 +50,7 @@ const BUILTIN_REJECT: &str = include_str!("../data/english_apostrophe.txt");
 fn builtin_reject() -> HashSet<String> {
     BUILTIN_REJECT
         .lines()
+        .chain(["shell", "search", "push", "check"])
         .map(|line| normalize_apostrophes(line.trim().to_lowercase().as_str()))
         .filter(|word| !word.is_empty() && !word.starts_with('#'))
         .collect()
@@ -97,6 +98,9 @@ pub struct Engine {
     reject: HashSet<String>,
     /// Joriy so'z holati.
     word: WordState,
+    // URL yoki identifikator bo‘laklarini bo‘shliqqacha o‘zgartirmaymiz.
+    protected_token: bool,
+    after_dot: bool,
     /// Oldingi yakunlangan so'z — bigram konteksti uchun.
     prev_word_id: Option<u32>,
     /// Model qatlami yoqilganmi.
@@ -129,6 +133,8 @@ impl Engine {
             lexicon: None,
             reject: builtin_reject(),
             word: WordState::default(),
+            protected_token: false,
+            after_dot: false,
             prev_word_id: None,
             model_enabled: true,
             auto_capitalize: false,
@@ -158,6 +164,8 @@ impl Engine {
         self.model_enabled = enabled;
         if !enabled {
             self.word = WordState::default();
+        self.protected_token = false;
+        self.after_dot = false;
             self.last_edit = None;
         }
     }
@@ -222,6 +230,20 @@ impl Engine {
     /// kerak bo'lsa so'z `Replace` buyrug'i bilan almashtiriladi.
     pub fn push(&mut self, ch: char) -> Vec<Output> {
         let mut out = Vec::with_capacity(2);
+        // Nuqtadan keyin harf kelsa, oldingi qism domen nomi bo'lishi mumkin.
+        if self.after_dot && ch.is_ascii_alphanumeric() {
+            self.protected_token = true;
+            if let Some(edit) = self.last_edit.take().filter(|e| e.fresh && e.trailing == ".") {
+                out.push(Output::Replace {
+                    delete_before: edit.updated.chars().count() + 1,
+                    text: edit.original + ".",
+                });
+            }
+        }
+        self.after_dot = ch == '.' && !self.word.raw.is_empty();
+        if ch.is_ascii_digit() || "_/@#=+&%$*|~^<>\\".contains(ch) {
+            self.protected_token = true;
+        }
         // Yangi belgi kiritildi — avvalgi tahrir endi qaytarib bo'lmaydi.
         self.mark_stale();
         if is_word_char(ch) {
@@ -235,6 +257,9 @@ impl Engine {
             // belgisini chiqaramiz (tartib muhim: avval so'z almashtiriladi).
             if let Some(o) = self.finalize_word() {
                 out.push(o);
+            }
+            if ch.is_whitespace() {
+                self.protected_token = false;
             }
             // Chegara belgisi tahdirning keyingi qismi bo'ladi — undo
             // hisobiga olinadi (kursor so'zdan keyingi belgi orqasida).
@@ -269,6 +294,7 @@ impl Engine {
     /// noto'g'ri miqdorda o'chiradi (bu "uzun so'zlarda qotib qolish"
     /// belgisining asosiy sababi edi).
     pub fn backspace(&mut self) {
+        self.after_dot = false;
         self.mark_stale();
         // Qoidalar holati ham tozalanadi — aks holda o'chirilgan `o`/`g`
         // eslab qoladi va keyingi apostrof noto'g'ri konvertatsiya qiladi.
@@ -288,31 +314,45 @@ impl Engine {
         self.mark_stale();
         self.rules.reset();
         self.word = WordState::default();
+        self.protected_token = false;
+        self.after_dot = false;
         self.prev_word_id = None;
         self.sentence_start = true;
     }
 
     /// So'z chegarasidagi natijani holatni o'zgartirmasdan hisoblaydi (TSF preview uchun).
     pub fn preview_word(&self, raw: &str) -> String {
-        if raw.is_empty() {
-            return String::new();
+        self.resolve_word(raw, &yangi_klaviyatura_core::process(raw)).0
+    }
+
+    fn resolve_word(&self, raw: &str, emitted: &str) -> (String, Option<u32>) {
+        let lower = raw.to_lowercase();
+        let mixed_case = raw.chars().skip(1).any(|c| c.is_uppercase())
+            && raw.chars().any(|c| c.is_lowercase());
+        if mixed_case
+            || !raw.chars().all(is_word_char)
+            || lower.starts_with("http")
+            || lower.starts_with("www")
+        {
+            return (raw.to_owned(), None);
         }
-        let emitted = yangi_klaviyatura_core::process(raw);
-        if emitted != raw && self.is_english_word(raw) {
-            return raw.to_string();
+        let id = |word: &str| self.model.as_ref().and_then(|m| m.id(word));
+        if self.is_english_word(raw) {
+            return (raw.to_owned(), id(&lower));
         }
-        let chosen = self.decide(raw).unwrap_or(emitted);
-        match_capitalization(raw, &chosen)
+        let Some(word) = self.decide(&lower) else {
+            return (emitted.to_owned(), id(&emitted.to_lowercase()));
+        };
+        // Model lug'atida sh/ch saqlanadi.
+        let context = id(&word);
+        (match_capitalization(raw, &convert_digraphs(&word)), context)
     }
 
     /// So'zni yakunlab, bigram kontekstini (`prev_word_id`) yangilaydi (TSF commit uchun).
     pub fn commit_word(&mut self, raw: &str) -> String {
-        let chosen = self.preview_word(raw);
+        let (chosen, id) = self.resolve_word(raw, &yangi_klaviyatura_core::process(raw));
         if !chosen.is_empty() {
-            self.prev_word_id = self
-                .model
-                .as_ref()
-                .and_then(|m| m.id(&chosen.to_lowercase()));
+            self.prev_word_id = id;
             self.sentence_start = false;
         }
         chosen
@@ -344,6 +384,7 @@ impl Engine {
         // Faqat bittasini o'chiramiz va tahdirni saqlab qolamiz — keyingi
         // backspace so'zni qaytaradi.
         if !edit.trailing.is_empty() {
+            self.after_dot = false;
             edit.trailing.pop();
             self.last_edit = Some(edit);
             return Some(Output::Replace {
@@ -404,6 +445,12 @@ impl Engine {
         let emitted = std::mem::take(&mut self.word.emitted);
         self.word.spans.clear();
 
+        if self.protected_token {
+            self.prev_word_id = None;
+            self.sentence_start = false;
+            return (raw != emitted).then(|| replace_tail(&emitted, &raw));
+        }
+
         // Inglizcha so'z mexanik qoida bilan buzilgan bo'lsa — asl holiga
         // qaytaramiz (ADR-0006). Bu model qarori emas, mexanik qoidaning
         // istisnosi: shuning uchun model o'chirilgan bo'lsa ham ishlaydi.
@@ -416,19 +463,11 @@ impl Engine {
             return Some(replace_tail(&emitted, &raw));
         }
 
-        // Model qarori bo'lmasa ham T11 katta harfni qo'llashi mumkin.
-        let mut chosen = self.decide(&raw).unwrap_or_else(|| emitted.clone());
-        // Model qarori faqat kichik harfli shaklni qaytaradi — kirishdagi
-        // katta-kichik harflarni tiklaymiz ("O'zbek" → "Özbek").
-        chosen = match_capitalization(&raw, &chosen);
+        let (mut chosen, id) = self.resolve_word(&raw, &emitted);
+        self.prev_word_id = id;
         if self.auto_capitalize && self.sentence_start {
             chosen = uppercase_first(&chosen);
         }
-
-        self.prev_word_id = self
-            .model
-            .as_ref()
-            .and_then(|m| m.id(&chosen.to_lowercase()));
 
         // So'z yakunlandi. Agar undan keyin `.`, `!`, `?` yoki newline
         // bo'lsa `push` bu holatni yana true qiladi.
@@ -469,26 +508,8 @@ impl Engine {
         if !self.model_enabled {
             return None;
         }
-        // Model kichik harf bilan ishlaydi — nomzodlar ham shu fazoda
-        // yaratiladi, katta harf keyin tiklanadi.
-        let lower = raw.to_lowercase();
-
-        // Apostrof bor bo'lsa — qoida mexanik: foydalanuvchi belgini
-        // qo'ydi, demak u to'g'ri joyda (o'zbekcha matnda apostrof faqat
-        // glottal belgini bildiradi). Model bu yerda faqat sh/ch'ni hal qiladi.
-        let has_apostrophe = lower.chars().any(|c| normalize::is_apostrophe(c));
-
-        // Inglizcha ro'yxatdagi apostrofsiz so'zlarga (masalan `golang`, `shell`)
-        // model bosqichida tegmaymiz (ADR-0006: 0% xato).
-        if !has_apostrophe && self.reject.contains(&lower) {
-            return None;
-        }
-
-        let candidates: Vec<String> = if has_apostrophe {
-            vec![to_new_alphabet(&lower)]
-        } else {
-            task1_candidates(&lower)
-        };
+        // Belgilangan ö/ğ o'zgarmaydi, faqat qolgan o/g uchun variantlar tuziladi.
+        let candidates = task1_candidates(&to_new_alphabet(raw));
 
         // Model yoki lug'at yo'q — aniq qoidalardan tashqari hech narsa
         // qilmaymiz.
@@ -523,29 +544,7 @@ impl Engine {
         }
 
         let (_, chosen) = best?;
-        Some(self.apply_digraphs(&chosen))
-    }
-
-    /// `sh` → `ş`, `ch` → `ç` — faqat lug'atda tanilgan o'zbek so'zlarida.
-    fn apply_digraphs(&self, word: &str) -> String {
-        if !word.contains("sh") && !word.contains("ch") {
-            return word.to_string();
-        }
-        // Chet el so'zlarini tegmashlik (ingliz reject ro'yxati).
-        if self.reject.contains(word) {
-            return word.to_string();
-        }
-        let converted = convert_digraphs(word);
-        let known = self
-            .lexicon
-            .as_ref()
-            .map(|lex| lex.contains_form(word) || lex.contains_form(&converted))
-            .unwrap_or(false);
-        if known {
-            converted
-        } else {
-            word.to_string()
-        }
+        Some(chosen)
     }
 }
 
@@ -847,7 +846,50 @@ mod tests {
     }
 
     #[test]
-    fn digraph_converted_only_for_known_words() {
+    fn unknown_words_and_identifiers() {
+        let mut e = Engine::new();
+        e.lexicon = Some(lexicon());
+        assert_eq!(e.preview_word("ishlavotti"), "işlavotti");
+        for token in [
+            "shahar.com", "https://shahar.uz", "www.shahar", "shaharId",
+            "new_shahar", "shahar2", "shahar+", "httpshell",
+        ] {
+            assert_eq!(e.preview_word(token), token);
+            let input = format!("{token} ");
+            assert_eq!(apply(&input, &mut e), input);
+        }
+        let input = "https://shahar.uz/new_shahar2 ishlavotti. ";
+        assert_eq!(apply(input, &mut e), "https://shahar.uz/new_shahar2 işlavotti. ");
+    }
+
+    #[test]
+    fn partial_marks() {
+        let mut e = Engine::new();
+        e.lexicon = Some(lexicon::WordList::new(HashSet::from(["töğriladi".into()]), vec![]));
+        assert_eq!(e.preview_word("tog'riladi"), "töğriladi");
+    }
+
+    #[test]
+    fn context_survives_digraphs() {
+        let mut counts = ngram::TrainCounter::new();
+        counts.push_line(&["shunchaki".into(), "öt".into()]);
+        for _ in 0..5 {
+            counts.push_line(&["ot".into()]);
+        }
+        let path = std::env::temp_dir().join(format!("t14-{}.bin", std::process::id()));
+        counts.save(&path, 1, 1).unwrap();
+        let model = NgramModel::load(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        let mut e = Engine::with_model(model, HashSet::from(["shunchaki".into()]));
+        assert_eq!(e.preview_word("ot"), "ot");
+        assert_eq!(e.commit_word("Shunchaki"), "Şunçaki");
+        assert_eq!(e.preview_word("ot"), "öt");
+        e.reset_context();
+        assert_eq!(apply("shunchaki ot ", &mut e), "şunçaki öt ");
+    }
+
+    #[test]
+    fn digraph_replaces_whole_word() {
         let mut e = Engine::new();
         e.lexicon = Some(lexicon());
         for c in "shahar".chars() {
