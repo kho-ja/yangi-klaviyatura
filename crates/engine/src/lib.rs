@@ -185,8 +185,8 @@ impl Engine {
     /// qoidalar bilan ishlayveradi).
     ///
     /// `suffix_path` — qo'shimchalar ro'yxati: odatda `suffixes.txt`
-    /// (korpusdan hisoblangan), meros sifatida hunspell `.aff` ham qabul
-    /// qilinadi. Berilsa, hosila shakllar ham tanib olinadi
+    /// (korpusdan hisoblangan). Hunspell .aff e'tiborga olinmaydi.
+    /// Ichki qoidalar faylsiz ham hosila shakllarni taniydi
     /// ("töğrilashining" → asos "töğrilash" lug'atda ✓).
     pub fn load_resources(
         &mut self,
@@ -508,7 +508,13 @@ impl Engine {
                 score += m.log_prob(m.id(cand), self.prev_word_id);
             }
             let better = match &best {
-                Some((bs, _)) => score > *bs,
+                Some((bs, previous)) => {
+                    score > *bs
+                        || (score == *bs
+                            && self.lexicon.as_ref().is_some_and(|lex| {
+                                lex.words.contains(cand) && !lex.words.contains(previous)
+                            }))
+                }
                 None => true,
             };
             if better {
@@ -612,6 +618,16 @@ fn prune_english_artifacts(words: &mut HashSet<String>, reject: &HashSet<String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exact_word_wins_a_tie_with_a_derived_form() {
+        let mut engine = Engine::new();
+        engine.lexicon = Some(lexicon::WordList::new(
+            ["qoy", "qöyaver"].map(String::from).into(),
+            vec![],
+        ));
+        assert_eq!(engine.preview_word("qoyaver"), "qöyaver");
+    }
 
     /// Test uchun lug'at — **yangi alifbo shaklida** (qaror fazosi shunday:
     /// nomzodlar hech qachon eski yozuvda bo'lmaydi).
