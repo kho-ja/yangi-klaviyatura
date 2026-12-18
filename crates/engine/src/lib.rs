@@ -555,11 +555,25 @@ impl Engine {
         let mut best: Option<(f64, u64, bool, String)> = None;
         for cand in &candidates {
             let mut score = 0.0;
-            let (lex_freq, is_exact) = match self
-                .lexicon
-                .as_ref()
-                .and_then(|lex| lex.form_frequency(cand))
-            {
+            let lex_match = self.lexicon.as_ref().and_then(|lex| {
+                let raw_hit = lex.form_frequency(cand);
+                if cand.contains("sh") || cand.contains("ch") {
+                    let dig_hit = lex.form_frequency(&convert_digraphs(cand));
+                    match (raw_hit, dig_hit) {
+                        (Some((f1, e1)), Some((f2, e2))) => {
+                            if (e2 && !e1) || (e1 == e2 && f2 > f1) {
+                                Some((f2, e2))
+                            } else {
+                                Some((f1, e1))
+                            }
+                        }
+                        (a, b) => a.or(b),
+                    }
+                } else {
+                    raw_hit
+                }
+            });
+            let (lex_freq, is_exact) = match lex_match {
                 Some((freq, exact)) => {
                     score += LEXICON_BONUS;
                     (freq, exact)
