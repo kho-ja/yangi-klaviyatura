@@ -10,18 +10,16 @@ use std::sync::Mutex;
 use yangi_klaviyatura_core::Output;
 use yangi_klaviyatura_daemon_common::action::{self, Action, DaemonState, KeyEvent};
 
+use crate::events::*;
 use crate::keymap::{cg_keycode_to_vk, KVK_DELETE};
 
 /// O'zimiz yuborgan hodisalarni tanib olish uchun `CGEventSourceUserData` belgisi ("YKLV").
 const INJECTED_TAG: i64 = 0x594B_4C56;
 
 const KCG_SESSION_EVENT_TAP: u32 = 1;
-const KCG_ANNOTATED_SESSION_EVENT_TAP: u32 = 1;
 const KCG_HEAD_INSERT_EVENT_TAP: u32 = 0;
 const KCG_EVENT_TAP_OPTION_DEFAULT: u32 = 0;
 
-const KCG_EVENT_KEY_DOWN: u32 = 10;
-const KCG_EVENT_KEY_UP: u32 = 11;
 const KCG_EVENT_TAP_DISABLED_BY_TIMEOUT: u32 = 0xFFFF_FFFE;
 const KCG_EVENT_TAP_DISABLED_BY_USER_INPUT: u32 = 0xFFFF_FFFF;
 
@@ -163,7 +161,7 @@ pub fn run(state: DaemonState) {
     unsafe {
         ensure_accessibility_permission();
 
-        let mask: CGEventMask = (1u64 << KCG_EVENT_KEY_DOWN) | (1u64 << KCG_EVENT_KEY_UP);
+        let mask: CGEventMask = MASK;
         let ctx = Box::new(TapContext {
             state: Mutex::new(state),
             tap: std::ptr::null_mut(),
@@ -229,6 +227,12 @@ extern "C" fn event_callback(
         return event;
     }
 
+    if resets_word(event_type) {
+        if let Ok(mut st) = ctx.state.lock() {
+            st.engine.reset_word();
+        }
+        return event;
+    }
     if event_type != KCG_EVENT_KEY_DOWN && event_type != KCG_EVENT_KEY_UP {
         return event;
     }
@@ -324,22 +328,11 @@ fn read_unicode_char(event: CGEventRef) -> Option<char> {
 }
 
 fn inject_outputs(outputs: &[Output]) {
-    for output in outputs {
-        match output {
-            Output::Insert(text) => send_unicode_string(text),
-            Output::Replace {
-                delete_before,
-                text,
-            } => {
-                for _ in 0..*delete_before {
-                    send_key(KVK_DELETE);
-                }
-                if !text.is_empty() {
-                    send_unicode_string(text);
-                }
-            }
-        }
-    }
+    inject(outputs, |step| match step {
+        Injection::Delete => send_key(KVK_DELETE),
+        Injection::Pause(delay) => std::thread::sleep(delay),
+        Injection::Text(text) => send_unicode_string(text),
+    });
 }
 
 fn send_key(virtual_key: u16) {

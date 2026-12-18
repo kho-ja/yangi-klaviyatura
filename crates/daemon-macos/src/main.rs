@@ -3,6 +3,8 @@
 //! Dizayn qarori: `docs/adr/0001-daemon-instead-of-native-os-layout.md`.
 
 mod keymap;
+#[cfg(any(target_os = "macos", test))]
+mod events;
 #[cfg(target_os = "macos")]
 mod tap;
 
@@ -21,6 +23,9 @@ fn main() {
 
     #[cfg(target_os = "macos")]
     {
+        let Some(_guard) = yangi_klaviyatura_daemon_common::instance::start() else {
+            return;
+        };
         let debug = cfg.debug;
         let state = cli::init_daemon_state("macOS daemon (CGEventTap)", "Ctrl+Option+Y", cfg);
         if debug {
