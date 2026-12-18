@@ -51,7 +51,9 @@ type CGEventTapCallBack = extern "C" fn(
 
 #[link(name = "ApplicationServices", kind = "framework")]
 extern "C" {
+    static kAXTrustedCheckOptionPrompt: CFStringRef;
     fn AXIsProcessTrusted() -> bool;
+    fn AXIsProcessTrustedWithOptions(options: *const c_void) -> bool;
 }
 
 #[link(name = "CoreGraphics", kind = "framework")]
@@ -91,6 +93,15 @@ extern "C" {
 #[link(name = "CoreFoundation", kind = "framework")]
 extern "C" {
     static kCFRunLoopCommonModes: CFStringRef;
+    static kCFBooleanTrue: *const c_void;
+    fn CFDictionaryCreate(
+        allocator: *const c_void,
+        keys: *const *const c_void,
+        values: *const *const c_void,
+        num_values: isize,
+        key_callbacks: *const c_void,
+        value_callbacks: *const c_void,
+    ) -> *const c_void;
     fn CFMachPortCreateRunLoopSource(
         allocator: *const c_void,
         port: CFMachPortRef,
@@ -113,14 +124,44 @@ struct TapContext {
     tap: CFMachPortRef,
 }
 
+/// macOS Accessibility ruxsatini so'raydi va foydalanuvchi yoqqunicha kutadi.
+unsafe fn ensure_accessibility_permission() {
+    if AXIsProcessTrusted() {
+        return;
+    }
+    let key = kAXTrustedCheckOptionPrompt as *const c_void;
+    let val = kCFBooleanTrue;
+    let dict = CFDictionaryCreate(
+        std::ptr::null(),
+        &key,
+        &val,
+        1,
+        std::ptr::null(),
+        std::ptr::null(),
+    );
+    let trusted = if !dict.is_null() {
+        let ok = AXIsProcessTrustedWithOptions(dict);
+        CFRelease(dict);
+        ok
+    } else {
+        AXIsProcessTrusted()
+    };
+    if trusted {
+        return;
+    }
+
+    println!("[yangi-klaviyatura] macOS Accessibility ruxsati kutilmoqda...");
+    println!("  Ochilgan oynadan 'Open System Settings' ni bosib ruxsat bering.");
+    while !AXIsProcessTrusted() {
+        std::thread::sleep(std::time::Duration::from_secs(2));
+    }
+    println!("[yangi-klaviyatura] Accessibility ruxsati berildi!");
+}
+
 /// `CGEventTap` ni ishga tushiradi va joriy oqimni `CFRunLoopRun` bilan bloklaydi.
 pub fn run(state: DaemonState) {
     unsafe {
-        if !AXIsProcessTrusted() {
-            eprintln!("[yangi-klaviyatura] macOS Accessibility ruxsati berilmagan!");
-            eprintln!("  System Settings → Privacy & Security → Accessibility bo'limida");
-            eprintln!("  ushbu dasturga (yoki Terminal'ga) ruxsat bering va qayta ishga tushiring.");
-        }
+        ensure_accessibility_permission();
 
         let mask: CGEventMask = (1u64 << KCG_EVENT_KEY_DOWN) | (1u64 << KCG_EVENT_KEY_UP);
         let ctx = Box::new(TapContext {

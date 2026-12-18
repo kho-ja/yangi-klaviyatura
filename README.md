@@ -17,14 +17,18 @@ Foydalanuvchi eski yozuvda yozadi (`o'zbek`, `g'isht`, `shahar`), tizim uni darh
 - **O'chirish:** **Settings → Apps → Installed apps → Yangi O'zbek Klaviaturasi → Uninstall**.
 - Batafsil: [`docs/install-windows.md`](docs/install-windows.md)
 
-### macOS (`CGEventTap`, `Ctrl + Option + Y`)
-1. `yangi-klaviyatura-<versiya>-macos-aarch64.tar.gz` faylini ochib `bash .../install-macos.sh` ni ishga tushiring.
-2. **System Settings → Privacy & Security → Accessibility** bo'limida `~/Library/Application Support/YangiKlaviyatura/yangi-klaviyatura-macos` ga ruxsat bering.
-- Batafsil: [`docs/install-macos.md`](docs/install-macos.md)
+### macOS (Apple Silicon — rasmiy `.pkg` o'rnatgich)
+1. `Yangi-Ozbek-Klaviaturasi-<versiya>-macos-aarch64.pkg` faylini yuklab olib ikki marta bosing (**Continue → Install**). *(Ogohlantirish chiqsa: o'ng tugma → **Open**.)*
+2. O'rnatilgach macOS o'zi **Accessibility** oynasini ochadi — **Open System Settings** bosib **Yangi O'zbek Klaviaturasi** ni yoqing.
+- Yoqib-o'chirish: **`Ctrl + Option + Y`** | Batafsil: [`docs/install-macos.md`](docs/install-macos.md)
 
-### Linux (`evdev + uinput`, Wayland & X11, `Ctrl + Alt + Y`)
-1. `yangi-klaviyatura-<versiya>-linux-x86_64.tar.gz` faylini ochib `bash .../install-linux.sh` ni ishga tushiring (bir marta chiqib qayta kiring).
-- Batafsil: [`docs/install-linux.md`](docs/install-linux.md)
+### Linux (`evdev + uinput`, Wayland & X11)
+- **Ubuntu / Debian / Mint:** `yangi-klaviyatura_<versiya>_amd64.deb` faylini yuklab olib ikki marta bosing (yoki `sudo apt install ./yangi-klaviyatura_*.deb`).
+- **Istalgan Linux (yoki macOS) — 1 qatorli buyruq:**
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/kho-ja/yangi-klaviyatura/main/scripts/get.sh | bash
+  ```
+- Yoqib-o'chirish: **`Ctrl + Alt + Y`** | Batafsil: [`docs/install-linux.md`](docs/install-linux.md)
 
 ### Yozish misollari
 - `o'zbek` → `özbek`, `g'alaba` → `ğalaba` (darhol)

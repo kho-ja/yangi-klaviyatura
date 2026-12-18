@@ -176,9 +176,11 @@ fn default_data_candidates() -> Vec<PathBuf> {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(parent) = exe.parent() {
             out.push(parent.join("data"));
-            // Linux /usr/local/bin → /usr/local/share/yangi-klaviyatura/data
-            if let Some(prefix) = parent.parent() {
-                out.push(prefix.join("share").join("yangi-klaviyatura").join("data"));
+            // macOS .app bundle: Contents/MacOS/<bin> -> Contents/Resources/data
+            if let Some(contents) = parent.parent() {
+                out.push(contents.join("Resources").join("data"));
+                // Linux /usr/local/bin -> /usr/local/share/yangi-klaviyatura/data
+                out.push(contents.join("share").join("yangi-klaviyatura").join("data"));
             }
         }
     }

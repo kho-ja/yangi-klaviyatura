@@ -45,23 +45,30 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Build macOS daemon (release)
         run: cargo build --release -p yangi-klaviyatura-macos
-      - name: Package macOS release tarball
+      - name: Download model + lexicon data
+        run: |
+          mkdir -p target/release/data
+          curl -fSL "$DATA_URL" -o /tmp/data.tar.gz
+          tar -xzf /tmp/data.tar.gz -C target/release/data
+          rm -f /tmp/data.tar.gz
+      - name: Package macOS .pkg installer + tarball
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
+          bash scripts/package-macos-pkg.sh "$VERSION" aarch64
           STAGE="release/yangi-klaviyatura-${VERSION}-macos-aarch64"
           mkdir -p "$STAGE/data"
           cp target/release/yangi-klaviyatura-macos "$STAGE/"
           cp scripts/install-macos.sh scripts/uninstall-macos.sh "$STAGE/"
           chmod +x "$STAGE/yangi-klaviyatura-macos" "$STAGE/install-macos.sh" "$STAGE/uninstall-macos.sh"
-          curl -fSL "$DATA_URL" -o /tmp/data.tar.gz
-          tar -xzf /tmp/data.tar.gz -C "$STAGE/data"
-          rm -f /tmp/data.tar.gz
+          cp -f target/release/data/* "$STAGE/data/"
           tar -czf "release/yangi-klaviyatura-${VERSION}-macos-aarch64.tar.gz" -C release "yangi-klaviyatura-${VERSION}-macos-aarch64"
           (cd release && shasum -a 256 "yangi-klaviyatura-${VERSION}-macos-aarch64.tar.gz" > "yangi-klaviyatura-${VERSION}-macos-aarch64.tar.gz.sha256.txt")
       - uses: actions/upload-artifact@v4
         with:
           name: macos-assets
           path: |
+            release/Yangi-Ozbek-Klaviaturasi-*-macos-aarch64.pkg
+            release/Yangi-Ozbek-Klaviaturasi-*-macos-aarch64.pkg.sha256.txt
             release/yangi-klaviyatura-*-macos-aarch64.tar.gz
             release/yangi-klaviyatura-*-macos-aarch64.tar.gz.sha256.txt
 
@@ -72,23 +79,30 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Build Linux daemon (release)
         run: cargo build --release -p yangi-klaviyatura-linux
-      - name: Package Linux release tarball
+      - name: Download model + lexicon data
+        run: |
+          mkdir -p target/release/data
+          curl -fSL "$DATA_URL" -o /tmp/data.tar.gz
+          tar -xzf /tmp/data.tar.gz -C target/release/data
+          rm -f /tmp/data.tar.gz
+      - name: Package Linux .deb + tarball
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
+          bash scripts/package-linux-deb.sh "$VERSION" amd64
           STAGE="release/yangi-klaviyatura-${VERSION}-linux-x86_64"
           mkdir -p "$STAGE/data"
           cp target/release/yangi-klaviyatura-linux "$STAGE/"
           cp scripts/install-linux.sh scripts/uninstall-linux.sh "$STAGE/"
           chmod +x "$STAGE/yangi-klaviyatura-linux" "$STAGE/install-linux.sh" "$STAGE/uninstall-linux.sh"
-          curl -fSL "$DATA_URL" -o /tmp/data.tar.gz
-          tar -xzf /tmp/data.tar.gz -C "$STAGE/data"
-          rm -f /tmp/data.tar.gz
+          cp -f target/release/data/* "$STAGE/data/"
           tar -czf "release/yangi-klaviyatura-${VERSION}-linux-x86_64.tar.gz" -C release "yangi-klaviyatura-${VERSION}-linux-x86_64"
           (cd release && sha256sum "yangi-klaviyatura-${VERSION}-linux-x86_64.tar.gz" > "yangi-klaviyatura-${VERSION}-linux-x86_64.tar.gz.sha256.txt")
       - uses: actions/upload-artifact@v4
         with:
           name: linux-assets
           path: |
+            release/yangi-klaviyatura_*_amd64.deb
+            release/yangi-klaviyatura_*_amd64.deb.sha256.txt
             release/yangi-klaviyatura-*-linux-x86_64.tar.gz
             release/yangi-klaviyatura-*-linux-x86_64.tar.gz.sha256.txt
 
@@ -118,23 +132,19 @@ jobs:
           2. **Settings → Time & Language → Language & region → Add a language → Uzbek (Latin)**.
           3. **\`Win + Space\` → \`O'zbek (Yangi)\`** ni tanlang.
 
-          ### macOS (Apple Silicon, \`CGEventTap\`)
-          1. **\`yangi-klaviyatura-${VERSION}-macos-aarch64.tar.gz\`** ni yuklab olib oching va o'rnating:
-             \`\`\`bash
-             tar -xzf yangi-klaviyatura-${VERSION}-macos-aarch64.tar.gz
-             bash yangi-klaviyatura-${VERSION}-macos-aarch64/install-macos.sh
-             \`\`\`
-          2. **System Settings → Privacy & Security → Accessibility** bo'limida \`~/Library/Application Support/YangiKlaviyatura/yangi-klaviyatura-macos\` ga ruxsat bering.
+          ### macOS (Apple Silicon — rasmiy \`.pkg\` o'rnatgich)
+          1. **\`Yangi-Ozbek-Klaviaturasi-${VERSION}-macos-aarch64.pkg\`** ni yuklab olib ikki marta bosing (**Continue → Install**).
+             *(Unsigned ogohlantirish chiqsa: o'ng tugma → **Open**.)*
+          2. O'rnatilgach macOS o'zi **Accessibility** oynasini ochadi — **Open System Settings** bosib **Yangi O'zbek Klaviaturasi** ni yoqing.
           3. Yoqib-o'chirish: **\`Ctrl + Option + Y\`**.
 
-          ### Linux (x86_64, Wayland & X11, \`evdev + uinput\`)
-          1. **\`yangi-klaviyatura-${VERSION}-linux-x86_64.tar.gz\`** ni yuklab olib oching va o'rnating:
-             \`\`\`bash
-             tar -xzf yangi-klaviyatura-${VERSION}-linux-x86_64.tar.gz
-             bash yangi-klaviyatura-${VERSION}-linux-x86_64/install-linux.sh
-             \`\`\`
-          2. \`input\` guruhi kuchga kirishi uchun bir marta tizimdan chiqib qayta kiring.
-          3. Yoqib-o'chirish: **\`Ctrl + Alt + Y\`**.
+          ### Linux (x86_64, Wayland & X11)
+          - **Ubuntu / Debian / Mint (1-klik \`.deb\`):** **\`yangi-klaviyatura_${VERSION}_amd64.deb\`** ni yuklab olib oching (yoki \`sudo apt install ./yangi-klaviyatura_${VERSION}_amd64.deb\`).
+          - **Barcha Linux (Fedora, AlmaLinux, Arch, Ubuntu) — 1 qatorli buyruq:**
+            \`\`\`bash
+            curl -fsSL https://raw.githubusercontent.com/kho-ja/yangi-klaviyatura/main/scripts/get.sh | bash
+            \`\`\`
+          - Yoqib-o'chirish: **\`Ctrl + Alt + Y\`** (birinchi marta o'rnatganda chiqib qayta kiring).
           EOF
           gh release create "$GITHUB_REF_NAME" dist/* \
             --repo "$GITHUB_REPOSITORY" \
