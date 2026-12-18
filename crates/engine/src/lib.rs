@@ -47,7 +47,7 @@ const LEXICON_BONUS: f64 = 6.0;
 const BUILTIN_REJECT: &str = include_str!("../data/english_apostrophe.txt");
 
 /// Kod bilan keladigan inglizcha istisnolar to'plami.
-fn builtin_reject() -> HashSet<String> {
+pub(crate) fn builtin_reject() -> HashSet<String> {
     BUILTIN_REJECT
         .lines()
         .chain(["shell", "search", "push", "check"])
@@ -184,13 +184,22 @@ impl Engine {
     /// (so'zlar soni, suffix qoidalari soni).
     pub fn resources_info(&self) -> (usize, usize) {
         (
-            self.lexicon.as_ref().map(|l| l.words.len()).unwrap_or(0),
+            self.lexicon.as_ref().map(|l| l.len()).unwrap_or(0),
             self.lexicon.as_ref().map(|l| l.suffixes.len()).unwrap_or(0),
         )
     }
 
+    /// Yuklangan lug'at `mmap` binar formatdami (`lexicon.bin`).
+    pub fn lexicon_is_mmap(&self) -> bool {
+        self.lexicon.as_ref().is_some_and(|l| l.is_mmap())
+    }
+
     /// Model va lug'atni yuklash (yo'qlari bo'lsa `false` — faqat aniq
     /// qoidalar bilan ishlayveradi).
+    ///
+    /// `lexicon_path` `lexicon.bin` bo'lsa yoki shu katalogda `lexicon.bin`
+    /// mavjud bo'lsa, u read-only `mmap` orqali afzal yuklanadi; aks holda
+    /// matnli `lexicon.txt` ga orqaga qaytadi.
     ///
     /// `suffix_path` — qo'shimchalar ro'yxati: odatda `suffixes.txt`
     /// (korpusdan hisoblangan). Hunspell .aff e'tiborga olinmaydi.
@@ -206,21 +215,47 @@ impl Engine {
         let Ok(model) = NgramModel::load(model_path) else {
             return false;
         };
-        let Ok(mut words) = lexicon::load_word_list(lexicon_path) else {
-            return false;
-        };
         if let Some(rp) = reject_path {
             if let Ok(r) = lexicon::load_word_list(rp) {
                 self.reject.extend(r);
             }
         }
-        prune_english_artifacts(&mut words, &self.reject);
         let suffixes = match suffix_path {
             Some(sp) if sp.exists() => lexicon::load_suffixes(sp).unwrap_or_default(),
             _ => Vec::new(),
         };
+
+        let sibling_bin = lexicon_path
+            .parent()
+            .map(|dir| dir.join("lexicon.bin"))
+            .filter(|p| p != lexicon_path && p.exists());
+
+        let wordlist = if lexicon::is_binary_lexicon(lexicon_path) {
+            match lexicon::WordList::load_binary(lexicon_path, suffixes) {
+                Ok(wl) => wl,
+                Err(_) => return false,
+            }
+        } else if let Some(bin_path) = sibling_bin {
+            match lexicon::WordList::load_binary(&bin_path, suffixes.clone()) {
+                Ok(wl) => wl,
+                Err(_) => {
+                    let Ok(mut words) = lexicon::load_word_list(lexicon_path) else {
+                        return false;
+                    };
+                    prune_english_artifacts(&mut words, &self.reject);
+                    lexicon::WordList::new(words, suffixes)
+                }
+            }
+        } else {
+            let Ok(mut words) = lexicon::load_word_list(lexicon_path) else {
+                return false;
+            };
+            prune_english_artifacts(&mut words, &self.reject);
+            lexicon::WordList::new(words, suffixes)
+        };
+
         self.model = Some(model);
-        self.lexicon = Some(lexicon::WordList::new(words, suffixes));
+        self.lexicon = Some(wordlist);
         true
     }
 
@@ -517,33 +552,44 @@ impl Engine {
             return None;
         }
 
-        let mut best: Option<(f64, String)> = None;
+        let mut best: Option<(f64, u64, bool, String)> = None;
         for cand in &candidates {
             let mut score = 0.0;
-            if let Some(lex) = &self.lexicon {
-                if lex.contains_form(cand) {
+            let (lex_freq, is_exact) = match self
+                .lexicon
+                .as_ref()
+                .and_then(|lex| lex.form_frequency(cand))
+            {
+                Some((freq, exact)) => {
                     score += LEXICON_BONUS;
+                    (freq, exact)
                 }
-            }
+                None => (0, false),
+            };
+            let model_id = self.model.as_ref().and_then(|m| m.id(cand));
             if let Some(m) = &self.model {
-                score += m.log_prob(m.id(cand), self.prev_word_id);
+                score += m.log_prob(model_id, self.prev_word_id);
+            }
+            // Model yo'q yoki nomzod modelda OOV bo'lsa, chastotali lug'at
+            // `(o, ö)` / `(g, ğ)` to'qnashuvlarini korpus chastotasi bilan hal qiladi.
+            if is_exact && lex_freq > 1 && model_id.is_none() {
+                score += (lex_freq as f64).ln();
             }
             let better = match &best {
-                Some((bs, previous)) => {
+                Some((bs, b_freq, b_exact, _)) => {
                     score > *bs
                         || (score == *bs
-                            && self.lexicon.as_ref().is_some_and(|lex| {
-                                lex.words.contains(cand) && !lex.words.contains(previous)
-                            }))
+                            && ((is_exact && !*b_exact)
+                                || (is_exact == *b_exact && lex_freq > *b_freq)))
                 }
                 None => true,
             };
             if better {
-                best = Some((score, cand.clone()));
+                best = Some((score, lex_freq, is_exact, cand.clone()));
             }
         }
 
-        let (_, chosen) = best?;
+        let (_, _, _, chosen) = best?;
         Some(chosen)
     }
 }
@@ -1023,5 +1069,111 @@ mod tests {
         screen.pop();
         assert_eq!(screen, "");
         assert_eq!(apply("ozbek ", &mut e), "özbek ");
+    }
+
+    #[test]
+    fn frequency_weighted_binary_lexicon_disambiguates_o_and_oe() {
+        let entries = std::collections::BTreeMap::from([
+            ("ozbek".to_string(), 10u64),
+            ("qoy".to_string(), 5),
+            ("qöy".to_string(), 400),
+            ("yozib".to_string(), 1434),
+            ("yözib".to_string(), 2),
+            ("özbek".to_string(), 5000),
+            ("özgar".to_string(), 800),
+            ("öyla".to_string(), 600),
+        ]);
+        let path = std::env::temp_dir().join(format!(
+            "t16-freq-disambig-{}.bin",
+            std::process::id()
+        ));
+        lexicon::write_binary_lexicon(&entries, &path).unwrap();
+
+        {
+            let mut e = Engine::new();
+            e.lexicon = Some(lexicon::WordList::load_binary(&path, vec![]).unwrap());
+            assert!(e.lexicon_is_mmap());
+            assert_eq!(e.preview_word("yozib"), "yozib");
+            assert_eq!(e.preview_word("ozbek"), "özbek");
+            assert_eq!(e.preview_word("ozgar"), "özgar");
+            assert_eq!(e.preview_word("oylamay"), "öylamay");
+            assert_eq!(e.preview_word("qoy"), "qöy");
+        }
+
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn load_resources_prefers_binary_lexicon_without_lexicon_txt() {
+        let dir = std::env::temp_dir().join(format!(
+            "t16-bin-only-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut counts = ngram::TrainCounter::new();
+        for _ in 0..50 {
+            counts.push_line(&["yozib".into(), "özbek".into(), "özgar".into(), "qöy".into()]);
+        }
+        let model_path = dir.join("model.bin");
+        counts.save(&model_path, 1, 1).unwrap();
+
+        let entries = std::collections::BTreeMap::from([
+            ("qöy".to_string(), 400u64),
+            ("yozib".to_string(), 1434),
+            ("özbek".to_string(), 5000),
+            ("özgar".to_string(), 800),
+            ("öyla".to_string(), 600),
+        ]);
+        let bin_path = dir.join("lexicon.bin");
+        lexicon::write_binary_lexicon(&entries, &bin_path).unwrap();
+        assert!(!dir.join("lexicon.txt").exists());
+
+        {
+            let mut e = Engine::new();
+            assert!(e.load_resources(&model_path, &bin_path, None, None));
+            assert!(e.lexicon_is_mmap());
+            assert_eq!(e.resources_info().0, 5);
+            assert_eq!(e.preview_word("yozib"), "yozib");
+            assert_eq!(e.preview_word("ozbek"), "özbek");
+            assert_eq!(e.preview_word("ozgar"), "özgar");
+            assert_eq!(e.preview_word("oylamay"), "öylamay");
+            assert_eq!(e.preview_word("qoy"), "qöy");
+
+            // `lexicon.txt` yo'q bo'lsa ham, unga ishora qilinganda qo'shni `lexicon.bin` yuklanadi.
+            let mut e2 = Engine::new();
+            assert!(e2.load_resources(&model_path, &dir.join("lexicon.txt"), None, None));
+            assert!(e2.lexicon_is_mmap());
+            assert_eq!(e2.preview_word("yozib"), "yozib");
+        }
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn load_resources_falls_back_to_lexicon_txt_when_bin_absent() {
+        let dir = std::env::temp_dir().join(format!(
+            "t16-txt-fallback-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut counts = ngram::TrainCounter::new();
+        counts.push_line(&["özbek".into(), "yozib".into()]);
+        let model_path = dir.join("model.bin");
+        counts.save(&model_path, 1, 1).unwrap();
+
+        let txt_path = dir.join("lexicon.txt");
+        std::fs::write(&txt_path, "özbek\nyozib\n").unwrap();
+        assert!(!dir.join("lexicon.bin").exists());
+
+        let mut e = Engine::new();
+        assert!(e.load_resources(&model_path, &txt_path, None, None));
+        assert!(!e.lexicon_is_mmap());
+        assert_eq!(e.resources_info().0, 2);
+        assert_eq!(e.preview_word("ozbek"), "özbek");
+        assert_eq!(e.preview_word("yozib"), "yozib");
+
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

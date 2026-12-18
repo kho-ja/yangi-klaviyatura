@@ -15,10 +15,15 @@ static LOADED_ENGINE: OnceLock<Mutex<Engine>> = OnceLock::new();
 
 fn load_engine_from_dir(data_dir: &Path) -> Option<Engine> {
     let model_path = data_dir.join("model.bin");
-    let lexicon_path = ["lexicon.txt", "uzbek_words.txt", "lexicon-new.txt"]
-        .iter()
-        .map(|n| data_dir.join(n))
-        .find(|p| p.exists())?;
+    let lexicon_path = [
+        "lexicon.bin",
+        "lexicon.txt",
+        "uzbek_words.txt",
+        "lexicon-new.txt",
+    ]
+    .iter()
+    .map(|n| data_dir.join(n))
+    .find(|p| p.exists())?;
     let reject_path = data_dir.join("english_reject.txt");
     let suffix_path = ["suffixes.txt", "affixes.txt", "uz_UZ.aff"]
         .iter()
