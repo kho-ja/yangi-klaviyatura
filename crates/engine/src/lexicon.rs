@@ -510,7 +510,8 @@ impl WordList {
                 "ining", "ning", "dagi", "dan", "man", "san", "miz", "siz", "ga", "ka", "qa", "ni",
                 "da",
             ],
-            &["imiz", "ingiz", "lar", "im", "ing", "si", "shi", "şi"],
+            &["imiz", "ingiz", "im", "ing", "si", "shi", "şi"],
+            &["lar"],
             &[
                 "votti", "yapti", "may", "gan", "kan", "qan", "ydi", "adi", "ish", "iş", "moq",
                 "lab", "roq", "di", "ib", "ar",
