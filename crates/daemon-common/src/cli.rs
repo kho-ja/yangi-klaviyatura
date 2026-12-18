@@ -36,11 +36,16 @@ pub fn load_launch_config(args: &[String]) -> LaunchConfig {
 
     let mut engine = Engine::new();
     let model_path = data_dir.join("model.bin");
-    let lexicon_path = ["lexicon.txt", "uzbek_words.txt", "lexicon-new.txt"]
-        .iter()
-        .map(|n| data_dir.join(n))
-        .find(|p| p.exists())
-        .unwrap_or_else(|| data_dir.join("lexicon.txt"));
+    let lexicon_path = [
+        "lexicon.bin",
+        "lexicon.txt",
+        "uzbek_words.txt",
+        "lexicon-new.txt",
+    ]
+    .iter()
+    .map(|n| data_dir.join(n))
+    .find(|p| p.exists())
+    .unwrap_or_else(|| data_dir.join("lexicon.bin"));
     let reject_path = data_dir.join("english_reject.txt");
     let suffix_path = ["suffixes.txt", "affixes.txt", "uz_UZ.aff"]
         .iter()
