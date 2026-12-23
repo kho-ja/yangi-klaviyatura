@@ -127,7 +127,7 @@ unsafe fn ensure_accessibility_permission() {
     if AXIsProcessTrusted() {
         return;
     }
-    let key = kAXTrustedCheckOptionPrompt as *const c_void;
+    let key = kAXTrustedCheckOptionPrompt;
     let val = kCFBooleanTrue;
     let dict = CFDictionaryCreate(
         std::ptr::null(),
