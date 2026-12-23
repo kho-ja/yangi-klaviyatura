@@ -148,9 +148,9 @@ pub fn context_str(toks: &[String], i: usize) -> String {
             s.push(' ');
         }
         if start + j == i {
-            s.push_str("[");
+            s.push('[');
             s.push_str(t);
-            s.push_str("]");
+            s.push(']');
         } else {
             s.push_str(t);
         }

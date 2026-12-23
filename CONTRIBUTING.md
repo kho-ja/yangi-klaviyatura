@@ -3,15 +3,14 @@
 ## Til va tuzilma
 
 - **Rust 2021**, workspace (monorepo). Krate'lar:
-  - `crates/core` — **aniq qoidalar** (`o'`→`ö`, `g'`→`ğ`). Tashqi
-    bog'liqliksiz, OS'ga bog'liq emas. Bu qatlam **mexanik** va
-    istisnosiz.
-  - `crates/engine` — qaror qatlami: lug'at + bigram model, so'z
-    chegarasida ishlaydi. OS'ga bog'liq emas.
-  - `crates/spike` — o'lchash vositasi (throwaway). Mahsulotga bog'liq
-    bo'lmasligi kerak.
-  - `crates/daemon-*` — faqat platforma qatlami. U yerda `unsafe` va
-    Win32/evdev/CGEventTap kodlari yashaydi.
+  - `crates/core` — **aniq qoidalar** (`o'`→`ö`, `g'`→`ğ`) + UTF-16 C-ABI. Tashqi
+    bog'liqliksiz, OS'ga bog'liq emas. Bu qatlam **mexanik** va istisnosiz.
+  - `crates/engine` — qaror qatlami: `lexicon.bin` (`mmap` FST) / `lexicon.txt` +
+    bigram model + C-ABI. OS'ga bog'liq emas.
+  - `crates/daemon-common` — OS'dan mustaqil daemon qaror mantiqi, sozlamalar, CLI va Unix `flock` qulfi.
+  - `crates/daemon-windows`, `crates/daemon-macos`, `crates/daemon-linux` — faqat platforma qatlami (`WH_KEYBOARD_LL`, `CGEventTap`, `evdev`+`uinput`).
+  - `native/tsf` — Windows 10/11 rasmiy TSF COM DLL (`O'zbek (Yangi)`).
+  - `crates/spike` — o'lchash vositasi (throwaway). Mahsulotga bog'liq bo'lmasligi kerak.
 - Platforma qatlami **mexanizmni hal qiladi**, qarorni emas: u faqat
   belgilarni yig'adi va `Output` buyruqlarini bajaradi.
 
@@ -22,8 +21,13 @@
   (C++/native qatlami: izohlar inglizcha bo'lishi mumkin, lekin NEGA uchun.)
 - Funksiya va o'zgaruvchi nomlari o'zbekcha yoki inglizcha — bir tilli
   bo'lishi shart emas, lekin bir modul ichida **izchil** bo'lishi kerak.
-- `unsafe` faqat platforma krate'larida. Hook yo'lida `panic!` va
-  `unwrap()` **taqiqlanadi**: daemon foydalanuvchining butun sessiyasini
+- `unsafe` faqat platforma krate'larida, C-ABI ko'prigida (`ffi.rs` / `core` UTF-16) va
+  read-only `mmap` (`lexicon.rs`) da ruxsat etiladi — har bir `unsafe` blokida
+  `// SAFETY:` izohi bo'lishi shart (`clippy::undocumented_unsafe_blocks`).
+- `mmap` orqali o'qiladigan har qanday binar fayl (`lexicon.bin`) faqat atomik usulda
+  (`<fayl>.tmp.<pid>` → `sync_all` → `rename`) yozilishi va sandbox/AppContainer uchun
+  xotiraga o'qish (`Vec<u8>`) zaxirasiga ega bo'lishi shart.
+- Hook yo'lida `panic!` va `unwrap()` **taqiqlanadi**: daemon foydalanuvchining butun sessiyasini
   buzmasligi kerak (xato → belgi o'tkazib yuboriladi).
 - Platforma qatlamida **barcha** kirish belgilarini tekshirish shart
   (`LLKHF_INJECTED` filtri, `Ctrl`/`Alt` bilan shortcutlar, kursor
@@ -44,6 +48,8 @@
 ## Hujjatlar
 
 - Yangi qaror, qaytarib bo'lmaydigan bo'lsa → `docs/adr/NNNN-*.md`.
+  Mavjud ADR da belgilangan xatti-harakat o'zgarsa, o'sha PR ning o'zida tegishli
+  ADR va `GLOSSARY.md` yangilanishi shart.
 - Terminlar → `GLOSSARY.md` (kod emas, atamalar).
 - Tadqiqot natijalari → `docs/research/`.
 - Maqsad va yo'l → `docs/vision.md`.

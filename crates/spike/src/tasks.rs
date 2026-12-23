@@ -181,6 +181,7 @@ impl Task2Eval {
     /// `lex` — ORIGINAAL lug'at (tizim dalili + covered/uncovered kaliti),
     /// `lex_completed` — qoida bilan to'ldirilgan oltin lug'at,
     /// `reject` — inglish/chet til reject ro'yxati (gate; bo'sh bo'lishi mumkin).
+    #[allow(clippy::too_many_arguments)]
     pub fn step(
         &mut self,
         tok: &str,

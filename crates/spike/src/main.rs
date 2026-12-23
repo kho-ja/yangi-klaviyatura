@@ -779,7 +779,7 @@ fn cmd_eval(args: &[String]) {
     let mut next_report = 1_000_000u64;
     let t0 = Instant::now();
     'outer: for line in normalize::Lines::new(reader) {
-        if line_idx % stride != 0 {
+        if !line_idx.is_multiple_of(stride) {
             line_idx += 1;
             continue;
         }
@@ -856,6 +856,7 @@ fn write_unc_types(t2: &tasks::Task2Eval, path: &Path) {
     std::fs::write(path, s).expect("write uncovered types TSV");
 }
 
+#[allow(clippy::too_many_arguments)]
 fn emit(
     md: &mut String,
     model_path: &Path,

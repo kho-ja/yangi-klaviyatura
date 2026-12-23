@@ -44,6 +44,7 @@ thread_local! {
 /// chiqadi: foydalanuvchining sessiyasi buzilmasligi kerak.
 pub fn run(state: DaemonState) {
     STATE.with(|s| *s.borrow_mut() = Some(state));
+    // SAFETY: Win32 tray oynasi, `WH_KEYBOARD_LL` hook va standart `GetMessageW` sikli.
     unsafe {
         let tray_window = create_tray_window();
         TRAY_WINDOW.with(|slot| slot.set(tray_window));

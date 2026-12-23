@@ -16,6 +16,7 @@ const MUTEX_NAME: &str = "Local\\YangiKlaviyaturaDaemon";
 
 /// `true` — bu nusxa egasi; `false` — boshqa nusxa allaqachon ishlayapti.
 pub fn acquire_single_instance() -> bool {
+    // SAFETY: Win32 `CreateMutexW` NUL-yakunlangan UTF-16 nom bilan chaqiriladi.
     unsafe {
         let name: Vec<u16> = MUTEX_NAME.encode_utf16().chain(std::iter::once(0)).collect();
         let handle = CreateMutexW(None, true, PCWSTR(name.as_ptr()));

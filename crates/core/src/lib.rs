@@ -40,6 +40,11 @@ pub enum Output {
 /// Qaytgan qiymat — NULsiz kerakli UTF-16 birliklar soni. Buffer berilmasa
 /// yoki kichik bo'lsa yozilmaydi; qobiq avval uzunlikni so'raydi, so'ng aniq
 /// buffer ajratadi. Bu faqat aniq mexanik qoidalar (`o'` → `ö`, `g'` → `ğ`).
+///
+/// # Safety
+///
+/// - `input_len > 0` bo'lsa, `input` kamida `input_len` ta o'qiladigan `u16` ga ishora qilishi shart.
+/// - `output` null bo'lmasa va `output_capacity` yetarli bo'lsa, `output` kamida `output_capacity` ta yoziladigan `u16` ga ishora qilishi va `input` bilan kesishmasligi shart.
 #[no_mangle]
 pub unsafe extern "C" fn yangi_klaviyatura_core_process_utf16(
     input: *const u16,
@@ -187,10 +192,12 @@ mod tests {
     #[test]
     fn c_abi_utf16_bridge_uses_the_same_mechanical_rules() {
         let input: Vec<u16> = "o'g'il".encode_utf16().collect();
+        // SAFETY: `input` yaroqli slice, `output` null bo'lgani uchun faqat uzunlik qaytariladi.
         let needed = unsafe {
             yangi_klaviyatura_core_process_utf16(input.as_ptr(), input.len(), std::ptr::null_mut(), 0)
         };
         let mut output = vec![0u16; needed];
+        // SAFETY: `input` va `output` yaroqli, kesishmaydigan bufferlar.
         let written = unsafe {
             yangi_klaviyatura_core_process_utf16(input.as_ptr(), input.len(), output.as_mut_ptr(), output.len())
         };

@@ -2,6 +2,7 @@
 //!
 //! Dizayn qarori: `docs/adr/0001-daemon-instead-of-native-os-layout.md`.
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod keymap;
 #[cfg(any(target_os = "macos", test))]
 mod events;

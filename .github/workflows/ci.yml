@@ -12,19 +12,45 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: Test cross-platform + Linux crates
+        with:
+          components: clippy
+      - name: Cache model + lexicon data bundle
+        id: data-cache
+        uses: actions/cache@v4
+        with:
+          path: target/release/data
+          key: yangi-klaviyatura-data-0.2.0
+      - name: Download data bundle (if cache miss)
+        if: steps.data-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p target/release/data
+          curl -fSL https://github.com/kho-ja/yangi-klaviyatura/releases/download/v0.2.0/yangi-klaviyatura-data-0.2.0.tar.gz -o /tmp/yangi-data.tar.gz
+          tar -xzf /tmp/yangi-data.tar.gz -C target/release/data
+          rm -f /tmp/yangi-data.tar.gz
+      - name: Build binary lexicon (lexicon.bin)
+        run: cargo run --release -p yangi-klaviyatura-engine --bin build_lexicon -- --data target/release/data
+      - name: Test cross-platform + Linux crates (including quality bar)
         run: cargo test --workspace --exclude yangi-klaviyatura-windows
+      - name: Clippy (Linux + shared crates)
+        run: cargo clippy --workspace --exclude yangi-klaviyatura-windows --all-targets -- -D warnings -D clippy::undocumented_unsafe_blocks
       - name: Build Linux daemon (release)
         run: cargo build --release -p yangi-klaviyatura-linux
-      - run: git diff --check
+      - name: Check shell scripts & whitespace
+        run: |
+          bash -n scripts/*.sh
+          git diff --check
 
   macos:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
       - name: Test macOS daemon + shared crates
         run: cargo test -p yangi-klaviyatura-core -p yangi-klaviyatura-engine -p yangi-klaviyatura-daemon-common -p yangi-klaviyatura-macos
+      - name: Clippy (macOS + shared crates)
+        run: cargo clippy -p yangi-klaviyatura-core -p yangi-klaviyatura-engine -p yangi-klaviyatura-daemon-common -p yangi-klaviyatura-macos --all-targets -- -D warnings -D clippy::undocumented_unsafe_blocks
       - name: Build macOS daemon (release)
         run: cargo build --release -p yangi-klaviyatura-macos
 
@@ -35,8 +61,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
+          components: clippy
       - name: Run workspace tests (Windows)
         run: cargo test --workspace
+      - name: Clippy (Windows + workspace)
+        run: cargo clippy --workspace --all-targets -- -D warnings -D clippy::undocumented_unsafe_blocks
       - name: Build TSF DLL and run ABI smoke test
         shell: pwsh
         run: ./native/tsf/build.ps1

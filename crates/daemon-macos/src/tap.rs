@@ -158,6 +158,8 @@ unsafe fn ensure_accessibility_permission() {
 
 /// `CGEventTap` ni ishga tushiradi va joriy oqimni `CFRunLoopRun` bilan bloklaydi.
 pub fn run(state: DaemonState) {
+    // SAFETY: CoreGraphics/CoreFoundation C-API chaqiruvlari; `ctx_ptr` butun
+    // `CFRunLoopRun` davomida yaroqli bo'lib, faqat loop tugagach ozod qilinadi.
     unsafe {
         ensure_accessibility_permission();
 
@@ -215,6 +217,8 @@ extern "C" fn event_callback(
     if user_info.is_null() {
         return event;
     }
+    // SAFETY: `user_info` `run()` ichida `Box::into_raw(ctx)` bilan yaratilgan va
+    // `CFRunLoopRun()` tugamaguncha ozod qilinmaydi.
     let ctx = unsafe { &*(user_info as *const TapContext) };
 
     // Tizim vaqtinchalik o'chirib qo'ysa — darhol qayta yoqamiz.
@@ -222,6 +226,7 @@ extern "C" fn event_callback(
         || event_type == KCG_EVENT_TAP_DISABLED_BY_USER_INPUT
     {
         if !ctx.tap.is_null() {
+            // SAFETY: `ctx.tap` `CGEventTapCreate` qaytargan yaroqli `CFMachPortRef`.
             unsafe { CGEventTapEnable(ctx.tap, true) };
         }
         return event;
@@ -237,11 +242,13 @@ extern "C" fn event_callback(
         return event;
     }
 
+    // SAFETY: `event` macOS `CGEventTapCallBack` tomonidan berilgan yaroqli `CGEventRef`.
     let user_data = unsafe { CGEventGetIntegerValueField(event, KCG_EVENT_SOURCE_USER_DATA) };
     if user_data == INJECTED_TAG {
         return event;
     }
 
+    // SAFETY: `event` yaroqli `CGEventRef`.
     let flags = unsafe { CGEventGetFlags(event) };
     // Command (⌘) bosilgan — macOS tizim shortcutlari (⌘C, ⌘V, ⌘Tab...) hech qachon tegilmaydi.
     if (flags & KCG_EVENT_FLAG_MASK_COMMAND) != 0 {
@@ -253,6 +260,7 @@ extern "C" fn event_callback(
         return event;
     }
 
+    // SAFETY: `event` yaroqli klaviatura `CGEventRef`.
     let keycode = unsafe { CGEventGetIntegerValueField(event, KCG_KEYBOARD_EVENT_KEYCODE) } as u16;
     let down = event_type == KCG_EVENT_KEY_DOWN;
     let ctrl = (flags & KCG_EVENT_FLAG_MASK_CONTROL) != 0;
@@ -309,6 +317,7 @@ extern "C" fn event_callback(
 fn read_unicode_char(event: CGEventRef) -> Option<char> {
     let mut buf = [0u16; 8];
     let mut len: usize = 0;
+    // SAFETY: `buf` 8 ta `u16` sig'imiga ega, `len` esa yaroqli `&mut usize`.
     unsafe {
         CGEventKeyboardGetUnicodeString(event, buf.len(), &mut len, buf.as_mut_ptr());
     }
@@ -336,6 +345,7 @@ fn inject_outputs(outputs: &[Output]) {
 }
 
 fn send_key(virtual_key: u16) {
+    // SAFETY: CoreGraphics klaviatura hodisasi yaratish, post qilish va darhol `CFRelease`.
     unsafe {
         for down in [true, false] {
             let ev = CGEventCreateKeyboardEvent(std::ptr::null_mut(), virtual_key, down);
@@ -353,6 +363,7 @@ fn send_unicode_string(text: &str) {
     let utf16: Vec<u16> = text.encode_utf16().collect();
     // macOS CGEventKeyboardSetUnicodeString bitta hodisada 20 tagacha UTF-16 kodini qabul qiladi.
     for chunk in utf16.chunks(20) {
+        // SAFETY: `chunk` yaroqli UTF-16 slice (uzunligi <= 20); har bir `ev` darhol `CFRelease` qilinadi.
         unsafe {
             for down in [true, false] {
                 let ev = CGEventCreateKeyboardEvent(std::ptr::null_mut(), 0, down);

@@ -11,6 +11,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
 pub fn char_for(vk: u32, scan: u32) -> Option<char> {
+    // SAFETY: Win32 klaviatura holati va `ToUnicodeEx` lokal stack buferlari bilan chaqiriladi.
     unsafe {
         // Joriy layout — oldindagi o'ning tili bo'yicha.
         let foreground = GetForegroundWindow();

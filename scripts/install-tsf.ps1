@@ -68,3 +68,24 @@ if ($proc.ExitCode -ne 0) {
 
 Write-Host "O'rnatildi: $dstDll" -ForegroundColor Green
 Write-Host "Win+Space bosib 'O'zbek (Yangi)' klaviaturasini tanlang." -ForegroundColor Green
+
+# Yangi DLL faqat yangi ochilgan jarayonlarga yuklanadi; eski nusxani ushlab
+# turgan ochiq ilovalarni foydalanuvchiga ko'rsatamiz.
+$holding = @()
+foreach ($p in Get-Process) {
+    try {
+        $matched = $p.Modules | Where-Object { $_.FileName -like '*yangi_klaviyatura_tsf.dll*' }
+        if ($matched) {
+            $holding += "$($p.ProcessName) (PID $($p.Id))"
+        }
+    } catch {
+        # Tizim va himoyalangan jarayonlarning modullariga kirish cheklangan.
+    }
+}
+if ($holding.Count -gt 0) {
+    Write-Host ''
+    Write-Host "Diqqat: quyidagi ochiq ilovalar eski DLL nusxasini ushlab turibdi (yangilanishi uchun qayta ishga tushiring):" -ForegroundColor Yellow
+    foreach ($item in ($holding | Sort-Object -Unique)) {
+        Write-Host "  - $item" -ForegroundColor Yellow
+    }
+}

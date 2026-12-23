@@ -19,6 +19,7 @@ pub fn replace(delete_before: usize, text: &str) -> bool {
         inputs.push(unicode(ch, false));
         inputs.push(unicode(ch, true));
     }
+    // SAFETY: `inputs` yaroqli `INPUT` slice va `cbSize` aniq struct o'lchami.
     unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) == inputs.len() as u32 }
 }
 
@@ -33,6 +34,7 @@ pub fn insert_text(text: &str) -> bool {
     if inputs.is_empty() {
         return true;
     }
+    // SAFETY: `inputs` yaroqli `INPUT` slice va `cbSize` aniq struct o'lchami.
     unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) == inputs.len() as u32 }
 }
 

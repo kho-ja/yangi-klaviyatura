@@ -15,21 +15,25 @@ pub const CMD_EXIT: usize = 1002;
 const ICON_ID: u32 = 1;
 
 pub fn add(hwnd: HWND, enabled: bool) {
-    let mut data = data(hwnd, enabled);
-    unsafe { let _ = Shell_NotifyIconW(NIM_ADD, &mut data); }
+    let data = data(hwnd, enabled);
+    // SAFETY: `data` to'liq to'ldirilgan `NOTIFYICONDATAW` structi.
+    unsafe { let _ = Shell_NotifyIconW(NIM_ADD, &data); }
 }
 
 pub fn update(hwnd: HWND, enabled: bool) {
-    let mut data = data(hwnd, enabled);
-    unsafe { let _ = Shell_NotifyIconW(NIM_MODIFY, &mut data); }
+    let data = data(hwnd, enabled);
+    // SAFETY: `data` to'liq to'ldirilgan `NOTIFYICONDATAW` structi.
+    unsafe { let _ = Shell_NotifyIconW(NIM_MODIFY, &data); }
 }
 
 pub fn remove(hwnd: HWND) {
-    let mut data = NOTIFYICONDATAW { cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32, hWnd: hwnd, uID: ICON_ID, ..Default::default() };
-    unsafe { let _ = Shell_NotifyIconW(NIM_DELETE, &mut data); }
+    let data = NOTIFYICONDATAW { cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32, hWnd: hwnd, uID: ICON_ID, ..Default::default() };
+    // SAFETY: `data` to'liq to'ldirilgan `NOTIFYICONDATAW` structi.
+    unsafe { let _ = Shell_NotifyIconW(NIM_DELETE, &data); }
 }
 
 pub fn show_menu(hwnd: HWND, model_enabled: bool) {
+    // SAFETY: Win32 popup menyu yaratiladi, ko'rsatiladi va `DestroyMenu` bilan ozod qilinadi.
     unsafe {
         let menu: HMENU = match CreatePopupMenu() { Ok(menu) => menu, Err(_) => return };
         let model_text = wide(if model_enabled { "Model qatlami: yoqilgan" } else { "Model qatlami: o'chirilgan" });
@@ -47,6 +51,7 @@ pub fn show_menu(hwnd: HWND, model_enabled: bool) {
 }
 
 fn data(hwnd: HWND, enabled: bool) -> NOTIFYICONDATAW {
+    // SAFETY: standart tizim ikonkasi (`IDI_APPLICATION`/`IDI_WARNING`) yuklanadi.
     let icon: HICON = unsafe { LoadIconW(None, if enabled { IDI_APPLICATION } else { IDI_WARNING }).unwrap_or_default() };
     let tip = wide(if enabled { "Yangi o'zbek klaviaturasi: yoqilgan" } else { "Yangi o'zbek klaviaturasi: o'chirilgan" });
     let mut data = NOTIFYICONDATAW {

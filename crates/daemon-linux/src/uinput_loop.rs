@@ -83,6 +83,7 @@ impl Modifiers {
 }
 
 pub fn run(mut state: DaemonState) {
+    // SAFETY: `handle_signal` faqat async-signal-safe `AtomicBool::store` bajaradi.
     unsafe {
         libc::signal(libc::SIGINT, handle_signal as *const () as usize);
         libc::signal(libc::SIGTERM, handle_signal as *const () as usize);
@@ -133,6 +134,7 @@ pub fn run(mut state: DaemonState) {
             })
             .collect();
 
+        // SAFETY: `pollfds` yaroqli `libc::pollfd` massivi va uning uzunligi aniq berilgan.
         let ready = unsafe { libc::poll(pollfds.as_mut_ptr(), pollfds.len() as libc::nfds_t, 100) };
         if ready <= 0 {
             continue;
@@ -238,7 +240,7 @@ fn find_keyboards() -> Vec<(String, Device)> {
         if dev.name() == Some(VIRTUAL_DEVICE_NAME) {
             continue;
         }
-        let is_kbd = dev.supported_keys().map_or(false, |keys| {
+        let is_kbd = dev.supported_keys().is_some_and(|keys| {
             keys.contains(Key::KEY_A)
                 && keys.contains(Key::KEY_ENTER)
                 && keys.contains(Key::KEY_SPACE)
