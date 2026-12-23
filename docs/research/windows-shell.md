@@ -1,0 +1,11 @@
+# Windows’da til qo‘shmasdan yozish
+
+**Tavsiya.** Uzbek (Latin) qo‘shmasdan boshlash uchun fon ilovasini EN-US tartibida sinash kerak. [Daemon](../../crates/daemon-windows/src/layout.rs) faol tartibdagi belgilarni o‘qiydi. Kirill tartibida lotincha ketma-ketlik hosil bo‘lishini kutib bo‘lmaydi. [Ctrl+Alt+Y](../adr/0004-toggle-hotkey-ctrl-alt-y.md) konvertatsiyani almashtiradi.
+
+[Hozirgi TSF](../../native/tsf/tsf_text_service.cpp#L784) [RegisterProfile](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itfinputprocessorprofilemgr-registerprofile) ga 0x0443 uzatadi. Uzbek (Latin) qo‘shilmagan tizimda Win+Space orqali tanlash imkoniyati tasdiqlanmagan. [ADR-0009](../adr/0009-ship-tsf-text-service.md) bo‘yicha TSF asosiy, daemon zaxira. Ularning o‘rnini almashtirish alohida qaror talab qiladi.
+
+- **Kursor.** Daemon uchun [GUITHREADINFO](https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-guithreadinfo) dagi hwndCaret va rcCaret ni ekran koordinatalariga o‘girish kerak. TSF tanlangan diapazonni [GetTextExt](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itfcontextview-gettextext) orqali ekranda topishi mumkin. Koordinata yo‘q, to‘rtburchak bo‘sh yoki TS_E_NOLAYOUT bo‘lsa, taklifni yashirish kerak.
+- **Parol.** Daemonda [CurrentIsPassword](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationclient/nf-uiautomationclient-iuiautomationelement-get_currentispassword), TSF da [IS_PASSWORD](https://learn.microsoft.com/en-us/windows/win32/api/inputscope/ne-inputscope-inputscope) tekshiruvi topilmadi. Tavsiya — parol yoki noma’lum maydonda buferni tozalash, tugmani o‘zgarishsiz o‘tkazish, taklif va o‘rganishni to‘xtatish.
+- **Administrator oynasi.** [Daemon](../../crates/daemon-windows/src/inject.rs) ishlatadigan [SendInput](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput) oddiy jarayondan yuqori huquqli oynaga yozolmaydi. Xato kodi UIPI sababini ajratmaydi. Bunday oynada tugmani yutmaslik kerak. TSF matnni tahrir sessiyasida o‘zgartiradi, lekin xizmat yuklanishi va yozish huquqini alohida sinash kerak.
+
+Bu kod va API tahlili. Windows 10 va 11 da yangi ochilgan Notepad, brauzer parol maydoni va administrator oynasida jonli sinov o‘tkazilmadi.
