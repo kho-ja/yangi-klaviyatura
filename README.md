@@ -8,6 +8,10 @@ Foydalanuvchi eski yozuvda yozadi (`o'zbek`, `g'isht`, `shahar`), tizim uni darh
 
 **[Eng so'nggi versiyani yuklab oling (GitHub Releases)](https://github.com/kho-ja/yangi-klaviyatura/releases/latest)**
 
+Windows Desktop Preview
+
+<a href="https://slint.dev/"><img src="docs/assets/made-with-slint.png" alt="Made with Slint" width="212"></a>
+
 ### Windows 10 / 11 (`Win + Space → O'zbek (Yangi)`)
 1. `Yangi-Ozbek-Klaviaturasi-<versiya>-Setup.exe` faylini yuklab oling va **Next → Install → Finish** bosing.
    *(Windows SmartScreen chiqarsa: **More info → Run anyway** — ochiq manbali, hali pullik sertifikatsiz.)*
