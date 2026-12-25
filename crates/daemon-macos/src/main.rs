@@ -86,59 +86,135 @@ fn config(args: &[String]) -> cli::LaunchConfig {
     cfg
 }
 
-/// AppKit ajratgan RGB xotiraga bitta kadr yozadi.
-///
-/// # Safety
-/// `out` kamida `len` bayt yoziladigan xotira bo‘lishi kerak.
+/// Sozlamalar oynasidagi bitta qator uchun C-ABI tuzilmasi.
 #[cfg(target_os = "macos")]
-#[no_mangle]
-pub unsafe extern "C" fn yk_settings_frame(bits: u8, scale: u8, out: *mut u8, len: usize) {
-    let data = yk_desktop_ui::settings_frame(bits, scale, env!("CARGO_PKG_VERSION"));
-    if !out.is_null() && data.len() == len {
-        // SAFETY: AppKit buferi chaqiruv davomida tirik va uzunligi tekshirildi.
-        unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), out, len) };
-    }
+#[repr(C)]
+pub struct CSettingsRow {
+    pub label: *const std::ffi::c_char,
+    pub note: *const std::ffi::c_char,
+    pub checked: bool,
 }
 
-/// AppKit takliflar uchun ajratgan RGB buferini to‘ldiradi.
+/// To‘rt bo‘limli sozlamalar oynasini AppKit ajratgan RGB buferiga chizadi.
 ///
 /// # Safety
-/// `text` NUL bilan tugaydi, `out` kamida `len` bayt yoziladigan xotira.
+/// `rows` `row_count` ta yaroqli `CSettingsRow` elementiga ishora qilishi (yoki `row_count == 0`),
+/// har bir null bo‘lmagan `label`/`note` NUL bilan tugaydigan C satri bo‘lishi,
+/// `out` esa kamida `len` bayt yoziladigan xotira bo‘lishi shart.
 #[cfg(target_os = "macos")]
 #[no_mangle]
-pub unsafe extern "C" fn yk_popup_frame(
-    text: *const std::ffi::c_char,
+pub unsafe extern "C" fn yk_render_settings(
+    screen: u8,
+    hover: i32,
+    power: bool,
+    excluded: bool,
+    unavailable: bool,
+    rows: *const CSettingsRow,
+    row_count: usize,
     scale: u8,
     out: *mut u8,
     len: usize,
 ) -> bool {
-    if text.is_null() || out.is_null() {
+    if out.is_null() {
         return false;
     }
-    // SAFETY: NSString chaqiruv oxirigacha saqlanadi.
-    let Ok(value) = unsafe { std::ffi::CStr::from_ptr(text) }.to_str() else {
-        return false;
+    let slice = if rows.is_null() || row_count == 0 {
+        &[]
+    } else {
+        // SAFETY: Chaqiruvchi `row_count` uzunlikdagi yaroqli `CSettingsRow` massivini beradi.
+        unsafe { std::slice::from_raw_parts(rows, row_count) }
     };
-    let mut selected = None;
-    let words: Vec<_> = value
-        .split("     ")
-        .enumerate()
-        .map(|(i, w)| {
-            if let Some(word) = w.strip_prefix("▶ ") {
-                selected = Some(i);
-                word
-            } else {
-                w
+    let mut ui_rows = Vec::with_capacity(slice.len());
+    for row in slice {
+        // SAFETY: Chaqiruvchi null bo‘lmagan `label` NUL bilan tugaydigan C satri ekanini kafolatlaydi.
+        let label = if row.label.is_null() {
+            ""
+        } else {
+            unsafe { std::ffi::CStr::from_ptr(row.label) }
+                .to_str()
+                .unwrap_or("")
+        };
+        // SAFETY: Chaqiruvchi null bo‘lmagan `note` NUL bilan tugaydigan C satri ekanini kafolatlaydi.
+        let note = if row.note.is_null() {
+            ""
+        } else {
+            unsafe { std::ffi::CStr::from_ptr(row.note) }
+                .to_str()
+                .unwrap_or("")
+        };
+        ui_rows.push(yk_desktop_ui::SettingsRow {
+            label,
+            note,
+            checked: row.checked,
+        });
+    }
+    let view = yk_desktop_ui::SettingsView {
+        screen,
+        hover,
+        power,
+        excluded,
+        unavailable,
+        version: env!("CARGO_PKG_VERSION"),
+        rows: &ui_rows,
+    };
+    let data = yk_desktop_ui::render_settings(&view, scale);
+    if data.len() != len {
+        return false;
+    }
+    // SAFETY: AppKit buferi chaqiruv davomida tirik va uzunligi tekshirildi.
+    unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), out, len) };
+    true
+}
+
+/// AppKit takliflar uchun ajratgan RGB buferini strukturalangan ro‘yxat bilan to‘ldiradi.
+///
+/// # Safety
+/// `count > 0` bo‘lsa, `words` kamida `count` ta NUL bilan tugaydigan C satri ko‘rsatkichiga
+/// ishora qilishi, `out` esa kamida `len` bayt yoziladigan xotira bo‘lishi shart.
+#[cfg(target_os = "macos")]
+#[no_mangle]
+pub unsafe extern "C" fn yk_popup_frame(
+    words: *const *const std::ffi::c_char,
+    count: usize,
+    selected: i32,
+    scale: u8,
+    out: *mut u8,
+    len: usize,
+) -> bool {
+    if out.is_null() || (count > 0 && words.is_null()) {
+        return false;
+    }
+    let n = count.min(5);
+    let mut items = Vec::with_capacity(n);
+    if n > 0 {
+        // SAFETY: Chaqiruvchi `count` ta ko‘rsatkichli yaroqli massiv beradi.
+        let ptrs = unsafe { std::slice::from_raw_parts(words, n) };
+        for &ptr in ptrs {
+            if ptr.is_null() {
+                return false;
             }
-        })
-        .collect();
-    let rgb = yk_desktop_ui::popup_frame(&words, selected, scale);
+            // SAFETY: Har bir ko‘rsatkich chaqiruv davomida yaroqli C satri.
+            let Ok(word) = unsafe { std::ffi::CStr::from_ptr(ptr) }.to_str() else {
+                return false;
+            };
+            items.push(word);
+        }
+    }
+    let sel = usize::try_from(selected).ok();
+    let rgb = yk_desktop_ui::popup_frame(&items, sel, scale);
     if rgb.len() != len {
         return false;
     }
     // SAFETY: AppKit ajratgan bufer uzunligi tekshirildi.
     unsafe { std::ptr::copy_nonoverlapping(rgb.as_ptr(), out, len) };
     true
+}
+
+/// Tanishtiruv oynasi yopilganda Slint fon tasviri xotirasini bo‘shatadi.
+#[cfg(target_os = "macos")]
+#[no_mangle]
+pub extern "C" fn yk_release_intro() {
+    yk_desktop_ui::release_intro();
 }
 
 /// Taniştiruv kadrini AppKit buferiga yozadi.
@@ -162,19 +238,123 @@ pub unsafe extern "C" fn yk_journey_frame(
     }
 }
 
-/// Windows bilan bir xil tartibdagi menyu belgilari dastur bilan birga yiğiladi.
+/// macOS Retina (@2x 36x36 PNG) menyu belgilari dastur bilan birga yiğiladi.
 #[cfg(target_os = "macos")]
 #[no_mangle]
 pub extern "C" fn yk_icon(index: usize, install: extern "C" fn(*const u8, usize)) {
     const ICONS: [&[u8]; 6] = [
-        include_bytes!("../../daemon-windows/active.ico"),
-        include_bytes!("../../daemon-windows/off.ico"),
-        include_bytes!("../../daemon-windows/old.ico"),
-        include_bytes!("../../daemon-windows/exception.ico"),
-        include_bytes!("../../daemon-windows/unavailable.ico"),
-        include_bytes!("../../daemon-windows/error.ico"),
+        include_bytes!("../assets/tray-active.png"),
+        include_bytes!("../assets/tray-off.png"),
+        include_bytes!("../assets/tray-old.png"),
+        include_bytes!("../assets/tray-exception.png"),
+        include_bytes!("../assets/tray-unavailable.png"),
+        include_bytes!("../assets/tray-error.png"),
     ];
     if let Some(data) = ICONS.get(index) {
         install(data.as_ptr(), data.len());
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod ffi_tests {
+    use super::*;
+    use std::cell::RefCell;
+    use std::ffi::CString;
+
+    #[test]
+    fn structured_popup_frame_renders_tab_and_enter_selection() {
+        let w0 = CString::new("özbek").unwrap();
+        let w1 = CString::new("özbekiston").unwrap();
+        let ptrs = [w0.as_ptr(), w1.as_ptr()];
+        let expected_len = 282 * (10 + 38 * 2) * 3;
+        let mut tab_buf = vec![0u8; expected_len];
+        let mut enter_buf = vec![0u8; expected_len];
+
+        // SAFETY: `ptrs` va buferlar joriy stekda yaroqli.
+        unsafe {
+            assert!(yk_popup_frame(
+                ptrs.as_ptr(),
+                ptrs.len(),
+                -1,
+                1,
+                tab_buf.as_mut_ptr(),
+                tab_buf.len(),
+            ));
+            assert!(yk_popup_frame(
+                ptrs.as_ptr(),
+                ptrs.len(),
+                0,
+                1,
+                enter_buf.as_mut_ptr(),
+                enter_buf.len(),
+            ));
+            assert!(!yk_popup_frame(
+                std::ptr::null(),
+                1,
+                -1,
+                1,
+                tab_buf.as_mut_ptr(),
+                tab_buf.len(),
+            ));
+        }
+        assert_ne!(tab_buf, enter_buf);
+    }
+
+    #[test]
+    fn render_settings_ffi_draws_all_four_tabs() {
+        let label = CString::new("Klaviatura").unwrap();
+        let note = CString::new("Barcha ilovalarda yoqiş").unwrap();
+        let rows = [CSettingsRow {
+            label: label.as_ptr(),
+            note: note.as_ptr(),
+            checked: true,
+        }];
+        let expected_len = 660 * 396 * 3;
+        let mut frames = Vec::new();
+        for screen in 0..4u8 {
+            let mut buf = vec![0u8; expected_len];
+            // SAFETY: `rows` va `buf` joriy stekda yaroqli.
+            let ok = unsafe {
+                yk_render_settings(
+                    screen,
+                    -1,
+                    true,
+                    false,
+                    false,
+                    rows.as_ptr(),
+                    rows.len(),
+                    1,
+                    buf.as_mut_ptr(),
+                    buf.len(),
+                )
+            };
+            assert!(ok);
+            frames.push(buf);
+        }
+        assert_ne!(frames[0], frames[1]);
+        assert_ne!(frames[1], frames[2]);
+        assert_ne!(frames[2], frames[3]);
+    }
+
+    #[test]
+    fn retina_tray_icons_are_embedded_pngs() {
+        thread_local! {
+            static CAPTURED: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+        }
+        extern "C" fn capture(ptr: *const u8, len: usize) {
+            // SAFETY: `yk_icon` statik bayt massiviga ishora beradi.
+            let bytes = unsafe { std::slice::from_raw_parts(ptr, len) };
+            CAPTURED.with(|c| *c.borrow_mut() = bytes.to_vec());
+        }
+        for i in 0..6 {
+            CAPTURED.with(|c| c.borrow_mut().clear());
+            yk_icon(i, capture);
+            CAPTURED.with(|c| {
+                let b = c.borrow();
+                assert!(b.len() > 8, "ikonka {i} bo‘sh bo‘lmasligi kerak");
+                assert_eq!(&b[..8], b"\x89PNG\r\n\x1a\n", "ikonka {i} PNG bo‘lishi kerak");
+            });
+        }
+        yk_release_intro();
     }
 }

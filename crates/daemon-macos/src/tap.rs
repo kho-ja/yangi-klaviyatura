@@ -3,12 +3,14 @@
 //! Ishlash uchun macOS **System Settings → Privacy & Security → Accessibility**
 //! ruxsati talab qilinadi.
 
-use crate::desktop::Desktop;
-use std::ffi::c_void;
+use crate::desktop::{self, Desktop};
+use std::ffi::{c_void, CString};
+use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use std::sync::Mutex;
 
 use yangi_klaviyatura_core::Output;
 use yangi_klaviyatura_daemon_common::action::{Action, KeyEvent};
+use yangi_klaviyatura_daemon_common::settings;
 
 use crate::events::*;
 use crate::keymap::{cg_keycode_to_vk, KVK_DELETE};
@@ -99,16 +101,90 @@ extern "C" {
 extern "C" {
     fn yk_run(ctx: *mut c_void, start: unsafe extern "C" fn(*mut c_void) -> bool);
     fn yk_popup_visible() -> bool;
+    fn yk_mouse_in_popup() -> bool;
     fn yk_ready() -> bool;
     fn yk_scope() -> u64;
+    fn yk_generation() -> u64;
+    fn yk_invalidate_scope();
     fn yk_toggle(index: i32);
-    fn yk_show(text: *const std::ffi::c_char);
+    fn yk_show_suggestions(
+        words: *const *const std::ffi::c_char,
+        count: usize,
+        selected: i32,
+    );
 }
 
-fn show(text: &str) {
-    let s = std::ffi::CString::new(text).ok();
-    // SAFETY: AppKit nusxani shu oqimda oladi, ko'rsatkichni saqlamaydi.
-    unsafe { yk_show(s.as_ref().map_or(std::ptr::null(), |s| s.as_ptr())) }
+static ACTIVE_CTX: AtomicPtr<TapContext> = AtomicPtr::new(std::ptr::null_mut());
+static AUTO_CAPITALIZE: AtomicBool = AtomicBool::new(false);
+
+fn show_suggestions(words: &[String], selected: Option<usize>) {
+    if words.is_empty() {
+        // SAFETY: Bo‘sh ro‘yxat bilan yopish chaqiruvi.
+        unsafe { yk_show_suggestions(std::ptr::null(), 0, -1) };
+        return;
+    }
+    let cstrings: Vec<CString> = words
+        .iter()
+        .take(5)
+        .filter_map(|w| CString::new(w.as_str()).ok())
+        .collect();
+    let ptrs: Vec<*const std::ffi::c_char> = cstrings.iter().map(|s| s.as_ptr()).collect();
+    let sel = selected.map_or(-1, |i| i as i32);
+    // SAFETY: `ptrs` va `cstrings` chaqiruv davomida tirik; AppKit nusxani darhol oladi.
+    unsafe { yk_show_suggestions(ptrs.as_ptr(), ptrs.len(), sel) };
+}
+
+fn hide_suggestions() {
+    show_suggestions(&[], None);
+}
+
+/// Takliflar oynasida sichqoncha bilan bosilgan `index` (0..5) qatorni qabul qiladi.
+#[no_mangle]
+pub extern "C" fn yk_accept_suggestion(index: i32) {
+    let Ok(idx) = usize::try_from(index) else {
+        return;
+    };
+    let ptr = ACTIVE_CTX.load(Ordering::Acquire);
+    if ptr.is_null() {
+        return;
+    }
+    // SAFETY: `ACTIVE_CTX` `run()` ichida o‘rnatiladi va `yk_run` tugagach tozalanadi;
+    // ushbu callback faqat AppKit asosiy oqimida `yk_run` davomida chaqiriladi.
+    let ctx = unsafe { &*ptr };
+    let outputs = {
+        let Ok(mut st) = ctx.state.try_lock() else {
+            return;
+        };
+        let out = st.accept_visible(idx);
+        hide_suggestions();
+        out
+    };
+    if let Some(outputs) = outputs {
+        inject_outputs(&outputs);
+    }
+}
+
+/// Joriy `auto_capitalize` holatini AppKit sozlamalar oynasiga qaytaradi.
+#[no_mangle]
+pub extern "C" fn yk_get_auto_capitalize() -> bool {
+    AUTO_CAPITALIZE.load(Ordering::Relaxed)
+}
+
+/// `auto_capitalize` holatini jonli yadroda va `settings.txt` faylida yangilaydi.
+#[no_mangle]
+pub extern "C" fn yk_set_auto_capitalize(enabled: bool) {
+    AUTO_CAPITALIZE.store(enabled, Ordering::Relaxed);
+    let ptr = ACTIVE_CTX.load(Ordering::Acquire);
+    if !ptr.is_null() {
+        // SAFETY: `ACTIVE_CTX` `yk_run` davomida yaroqli.
+        let ctx = unsafe { &*ptr };
+        if let Ok(mut st) = ctx.state.try_lock() {
+            st.set_auto_capitalize(enabled);
+        }
+    }
+    if let Err(err) = desktop::persist_auto_capitalize(&settings::settings_path(), enabled) {
+        eprintln!("auto_capitalize saqlanmadi: {err}");
+    }
 }
 
 struct TapContext {
@@ -117,6 +193,7 @@ struct TapContext {
 }
 
 pub fn run(state: Desktop) {
+    AUTO_CAPITALIZE.store(settings::Settings::load().auto_capitalize, Ordering::Relaxed);
     // SAFETY: CoreGraphics/CoreFoundation C-API chaqiruvlari; `ctx_ptr` butun
     // `yk_run` davomida yaroqli bo'lib, faqat loop tugagach ozod qilinadi.
     unsafe {
@@ -125,8 +202,10 @@ pub fn run(state: Desktop) {
             tap: std::ptr::null_mut(),
         });
         let ctx_ptr = Box::into_raw(ctx);
+        ACTIVE_CTX.store(ctx_ptr, Ordering::Release);
 
         yk_run(ctx_ptr.cast(), start_tap);
+        ACTIVE_CTX.store(std::ptr::null_mut(), Ordering::Release);
         let ctx = Box::from_raw(ctx_ptr);
         if !ctx.tap.is_null() {
             CFMachPortInvalidate(ctx.tap);
@@ -184,7 +263,7 @@ extern "C" fn event_callback(
     {
         if let Ok(mut st) = ctx.state.try_lock() {
             st.reset();
-            show("");
+            hide_suggestions();
         }
         if !ctx.tap.is_null() {
             // SAFETY: `ctx.tap` `CGEventTapCreate` qaytargan yaroqli `CFMachPortRef`.
@@ -194,14 +273,22 @@ extern "C" fn event_callback(
     }
 
     // The AppKit timer clears readiness when permission is revoked.
+    // SAFETY: `yk_ready` faqat asosiy oqimdagi tayyorlik bayrog‘ini o‘qiydi.
     if !unsafe { yk_ready() } {
         return event;
     }
 
     if resets_word(event_type) {
+        // SAFETY: Taklif oynasi ustiga bosilganda `YKPopupView::mouseDown:` qabul qilishi uchun
+        // holatni tozalamaymiz va oynani yashirmaymiz.
+        if unsafe { yk_mouse_in_popup() } {
+            return event;
+        }
+        // SAFETY: Sichqoncha bosilishi fokusni o‘zgartirishi mumkin, AX keshini darhol tozalaymiz.
+        unsafe { yk_invalidate_scope() };
         if let Ok(mut st) = ctx.state.try_lock() {
             st.reset();
-            show("");
+            hide_suggestions();
         }
         return event;
     }
@@ -220,9 +307,11 @@ extern "C" fn event_callback(
     // Command (⌘) bosilgan — macOS tizim shortcutlari (⌘C, ⌘V, ⌘Tab...) hech qachon tegilmaydi.
     if (flags & KCG_EVENT_FLAG_MASK_COMMAND) != 0 {
         if event_type == KCG_EVENT_KEY_DOWN {
+            // SAFETY: Command yorliqlari (⌘Tab, ⌘L...) fokusni o‘zgartirishi mumkin.
+            unsafe { yk_invalidate_scope() };
             if let Ok(mut st) = ctx.state.try_lock() {
                 st.reset();
-                show("");
+                hide_suggestions();
             }
         }
         return event;
@@ -255,7 +344,7 @@ extern "C" fn event_callback(
     let scope = unsafe { yk_scope() };
     if scope == 0 || ctrl || alt {
         st.reset();
-        show("");
+        hide_suggestions();
         return event;
     }
     // SAFETY: AppKit holati faqat asosiy oqimda tekşiriladi.
@@ -272,15 +361,17 @@ extern "C" fn event_callback(
         ch: read_unicode_char(event),
     };
     let action = st.key(scope, &key_event, keycode);
-    if matches!(&action,Action::Execute(outputs) if !outputs.is_empty()) {
-        // SAFETY: Asosiy oqimda yozishdan oldin maydon o'zgarmaganini tekshiramiz.
-        if unsafe { yk_scope() } != scope {
+    if matches!(&action, Action::Execute(outputs) if !outputs.is_empty()) {
+        // SAFETY: Yengil avlod hisoblagichini tekshirish orqali qo‘shimcha AX IPC qilmasdan
+        // fokus o‘zgarmaganini tasdiqlaymiz.
+        if unsafe { yk_generation() } != (scope >> 8) {
             st.reset();
-            show("");
+            hide_suggestions();
             return event;
         }
     }
-    show(&st.display());
+    let (page, selected) = st.visible_page();
+    show_suggestions(page, selected);
     drop(st);
     match action {
         Action::PassThrough | Action::Ignore => event,

@@ -48,7 +48,6 @@ impl Desktop {
         (&self.rows[start..end], selected.map(|i| i - start))
     }
     /// Ko‘rinib turgan sahifadagi `index` (0..5) taklifni bosib tanlaydi va almashtirish buyrug‘ini qaytaradi.
-    #[allow(dead_code)]
     pub fn accept_visible(&mut self, index: usize) -> Option<Vec<Output>> {
         let (page, _) = self.visible_page();
         let word = page.get(index)?.clone();
@@ -59,6 +58,11 @@ impl Desktop {
             text: format!("{word} "),
         }])
     }
+    /// Gap boshida katta harf qoidasini joriy yadroda darhol yangilaydi.
+    pub fn set_auto_capitalize(&mut self, enabled: bool) {
+        self.state.engine.set_auto_capitalize(enabled);
+    }
+    #[cfg(test)]
     pub fn display(&self) -> String {
         let (page, selected) = self.visible_page();
         page.iter()
@@ -151,6 +155,57 @@ impl Desktop {
         };
         act
     }
+}
+
+/// `settings.txt` matnida `auto_capitalize` qiymatini izoh va boshqa qatorlarni saqlagan holda yangilaydi.
+pub fn set_auto_capitalize_in_text(text: &str, enabled: bool) -> String {
+    let target = if enabled {
+        "auto_capitalize=true"
+    } else {
+        "auto_capitalize=false"
+    };
+    let mut found = false;
+    let mut out = String::with_capacity(text.len() + 32);
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if let Some((key, _)) = trimmed.split_once('=') {
+            if key.trim() == "auto_capitalize" {
+                if !found {
+                    out.push_str(target);
+                    out.push('\n');
+                    found = true;
+                }
+                continue;
+            }
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    if !found {
+        out.push_str(target);
+        out.push('\n');
+    }
+    out
+}
+
+/// `auto_capitalize` sozlamasini `settings.txt` fayliga atomik tarzda saqlaydi.
+pub fn persist_auto_capitalize(path: &std::path::Path, enabled: bool) -> std::io::Result<()> {
+    use std::io::Write;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let existing = match std::fs::read_to_string(path) {
+        Ok(s) => s,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(err) => return Err(err),
+    };
+    let updated = set_auto_capitalize_in_text(&existing, enabled);
+    let tmp = path.with_extension(format!("txt.tmp.{}", std::process::id()));
+    let mut file = std::fs::File::create(&tmp)?;
+    file.write_all(updated.as_bytes())?;
+    file.sync_all()?;
+    drop(file);
+    std::fs::rename(&tmp, path)
 }
 
 #[cfg(test)]
@@ -341,5 +396,58 @@ mod tests {
             }])
         );
         assert!(d.rows.is_empty());
+    }
+    #[test]
+    fn set_auto_capitalize_updates_live_engine() {
+        let mut d = Desktop::new(DaemonState::new(), None);
+        d.set_auto_capitalize(true);
+        // Gap boshida `o'zbek ` -> so'z chegarasida `Özbek ` bo'lishi kerak.
+        for ch in "o'zbek".chars() {
+            d.key(u64::from(POWER), &KeyEvent::char_down(0, ch), 0);
+        }
+        assert_eq!(
+            d.key(u64::from(POWER), &KeyEvent::char_down(0x20, ' '), 49),
+            Action::Execute(vec![
+                Output::Replace {
+                    delete_before: 5,
+                    text: "Özbek".into(),
+                },
+                Output::Insert(" ".into()),
+            ])
+        );
+
+        let mut d_off = Desktop::new(DaemonState::new(), None);
+        d_off.set_auto_capitalize(false);
+        for ch in "o'zbek".chars() {
+            d_off.key(u64::from(POWER), &KeyEvent::char_down(0, ch), 0);
+        }
+        assert_eq!(
+            d_off.key(u64::from(POWER), &KeyEvent::char_down(0x20, ' '), 49),
+            Action::PassThrough
+        );
+    }
+    #[test]
+    fn persist_auto_capitalize_preserves_comments_and_fallback_keys() {
+        let path = std::env::temp_dir().join(format!("yk-mac-settings-{}.txt", std::process::id()));
+        let initial = "# Izoh\nauto_capitalize=false\nShift+X=ş\nShift+V=ç\n";
+        std::fs::write(&path, initial).unwrap();
+
+        persist_auto_capitalize(&path, true).unwrap();
+        let after_true = std::fs::read_to_string(&path).unwrap();
+        assert!(after_true.contains("# Izoh"));
+        assert!(after_true.contains("Shift+X=ş"));
+        let (keys, auto, warnings) = yangi_klaviyatura_daemon_common::settings::parse(&after_true);
+        assert!(warnings.is_empty());
+        assert!(auto);
+        assert_eq!(keys.len(), 2);
+
+        persist_auto_capitalize(&path, false).unwrap();
+        let after_false = std::fs::read_to_string(&path).unwrap();
+        let (keys, auto, warnings) = yangi_klaviyatura_daemon_common::settings::parse(&after_false);
+        assert!(warnings.is_empty());
+        assert!(!auto);
+        assert_eq!(keys.len(), 2);
+
+        std::fs::remove_file(path).unwrap();
     }
 }
