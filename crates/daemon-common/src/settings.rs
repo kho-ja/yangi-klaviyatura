@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 
-use crate::action::{vk, FallbackKey};
+use crate::action::{FallbackKey, vk};
 
 const DEFAULT: &str = "# Yangi O'zbek Klaviaturasi sozlamalari\n# Avtomatik gap boshi katta harfi (T11); standart o'chiq.\nauto_capitalize=false\n\n# Zaxira tugmalar (T6). Format: Shift+<harf>=<belgi>\n# Qo'llab-quvvatlanadigan belgilar: ö, ğ, ş, ç.\n# Ctrl yoki Alt bilan birga bu qoida ishlamaydi.\n# Standartlar katta harf yozishni buzmasligi uchun kam ishlatiladigan tugmalarda.\nShift+X=ş\nShift+V=ç\n";
 
@@ -26,12 +26,23 @@ impl Settings {
         let path = settings_path();
         let text = match std::fs::read_to_string(&path) {
             Ok(text) => text,
-            Err(_) => {
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
                 if let Some(parent) = path.parent() {
                     let _ = std::fs::create_dir_all(parent);
                 }
-                let _ = std::fs::write(&path, DEFAULT);
+                use std::io::Write;
+                if let Ok(mut file) = std::fs::File::create_new(&path) {
+                    let _ = file.write_all(DEFAULT.as_bytes());
+                }
                 DEFAULT.to_string()
+            }
+            Err(err) => {
+                return Self {
+                    fallback_keys: vec![],
+                    auto_capitalize: false,
+                    path,
+                    warnings: vec![err.to_string()],
+                };
             }
         };
         let (fallback_keys, auto_capitalize, warnings) = parse(&text);
@@ -44,7 +55,7 @@ impl Settings {
     }
 }
 
-pub(crate) fn settings_path() -> PathBuf {
+pub fn settings_path() -> PathBuf {
     #[cfg(target_os = "windows")]
     {
         std::env::var_os("APPDATA")
@@ -67,9 +78,7 @@ pub(crate) fn settings_path() -> PathBuf {
     {
         std::env::var_os("XDG_CONFIG_HOME")
             .map(PathBuf::from)
-            .or_else(|| {
-                std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config"))
-            })
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
             .unwrap_or_else(|| PathBuf::from("."))
             .join("yangi-klaviyatura")
             .join("settings.txt")
@@ -91,6 +100,9 @@ pub fn parse(text: &str) -> (Vec<FallbackKey>, bool, Vec<String>) {
         };
         let combo = combo.trim();
         let value = value.trim();
+        if combo.starts_with("desktop.") {
+            continue;
+        }
         if combo == "auto_capitalize" {
             match value {
                 "true" => auto_capitalize = true,
@@ -148,15 +160,33 @@ mod tests {
         assert!(warnings.is_empty());
         assert!(auto);
         assert_eq!(keys.len(), 4);
-        assert_eq!(keys[0], FallbackKey { vk: 0x51, output: 'ö' });
-        assert_eq!(keys[3], FallbackKey { vk: 0x56, output: 'ç' });
+        assert_eq!(
+            keys[0],
+            FallbackKey {
+                vk: 0x51,
+                output: 'ö'
+            }
+        );
+        assert_eq!(
+            keys[3],
+            FallbackKey {
+                vk: 0x56,
+                output: 'ç'
+            }
+        );
     }
 
     #[test]
     fn invalid_or_duplicate_entries_are_rejected() {
         let (keys, auto, warnings) =
             parse("auto_capitalize=maybe\nShift+X=ş\nShift+X=ç\nAlt+V=ç\nShift+1=ö\n");
-        assert_eq!(keys, vec![FallbackKey { vk: 0x58, output: 'ş' }]);
+        assert_eq!(
+            keys,
+            vec![FallbackKey {
+                vk: 0x58,
+                output: 'ş'
+            }]
+        );
         assert!(!auto);
         assert_eq!(warnings.len(), 4);
     }

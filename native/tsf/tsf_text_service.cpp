@@ -7,6 +7,11 @@
 
 #include "yangi_klaviyatura_engine.h"
 
+#ifdef YK_ENGLISH_PROBE
+#include "english_ids.h"
+static const wchar_t* kServiceName = L"Yangi Klaviyatura B (Zen)";
+static const wchar_t* kProfileDesc = L"Yangi Klaviyatura B (Zen)";
+#else
 // {A1B2C3D4-E5F6-7890-ABCD-EF1234567890}
 static const CLSID CLSID_YangiKlaviyaturaTSF =
     {0xa1b2c3d4, 0xe5f6, 0x7890, {0xab, 0xcd, 0xef, 0x12, 0x34, 0x56, 0x78, 0x90}};
@@ -16,10 +21,11 @@ static const wchar_t* kClsidString = L"{A1B2C3D4-E5F6-7890-ABCD-EF1234567890}";
 static const GUID GUID_PROFILE_YangiKlaviyatura =
     {0xb2c3d4e5, 0xf6a7, 0x8901, {0xbc, 0xde, 0xf1, 0x23, 0x45, 0x67, 0x89, 0x01}};
 
-static const LANGID LANGID_UZBEK = 0x0443;
+static const LANGID kProfileLanguage = 0x0443;
 static const wchar_t* kServiceName = L"Yangi O'zbek Klaviaturasi (TSF)";
 static const wchar_t* kProfileDesc = L"O'zbek (Yangi)";
 
+#endif
 #pragma comment(linker, "/EXPORT:DllGetClassObject")
 #pragma comment(linker, "/EXPORT:DllCanUnloadNow")
 #pragma comment(linker, "/EXPORT:DllRegisterServer")
@@ -73,6 +79,10 @@ static void EnsureEngineDataInitialized() {
             dataDir.size());
     }
 }
+
+#ifdef YK_ENGLISH_PROBE
+#include "candidate_panel.h"
+#endif
 
 static bool IsWordChar(wchar_t ch) {
     return yangi_engine_is_word_char(static_cast<std::uint16_t>(ch)) != 0;
@@ -247,6 +257,12 @@ public:
 
     STDMETHODIMP ActivateEx(ITfThreadMgr* pThreadMgr, TfClientId tid, DWORD /*dwFlags*/) override {
         if (!pThreadMgr) return E_INVALIDARG;
+#ifdef YK_ENGLISH_PROBE
+        wchar_t host[MAX_PATH]{};
+        if(!GetModuleFileNameW(nullptr,host,MAX_PATH)) return S_OK;
+        auto base=wcsrchr(host,L'\\');
+        if(!base || (_wcsicmp(base+1,L"zen.exe") && _wcsicmp(base+1,L"yk_host_test.exe"))) return S_OK;
+#endif
         m_threadMgr = pThreadMgr;
         m_threadMgr->AddRef();
         m_tid = tid;
@@ -288,10 +304,13 @@ public:
     }
 
     // ITfKeyEventSink
-    STDMETHODIMP OnTestKeyDown(ITfContext* /*pic*/, WPARAM wParam, LPARAM lParam, BOOL* pfEaten) override {
+    STDMETHODIMP OnTestKeyDown(ITfContext* pic, WPARAM wParam, LPARAM lParam, BOOL* pfEaten) override {
         if (!pfEaten) return E_INVALIDARG;
         *pfEaten = FALSE;
         if (HasModifierKeyDown()) return S_OK;
+#ifdef YK_ENGLISH_PROBE
+        if (m_composition && panel.handles(pic,wParam)) { *pfEaten=TRUE; return S_OK; }
+#endif
 
         if (!m_rawWord.empty()) {
             if (wParam == VK_BACK || wParam == VK_ESCAPE) {
@@ -332,6 +351,21 @@ public:
             return S_OK;
         }
 
+#ifdef YK_ENGLISH_PROBE
+        if (m_composition && panel.handles(pic,wParam)) {
+            *pfEaten=TRUE;
+            if(wParam!=VK_TAB) panel.move(wParam);
+            else {
+                auto word=panel.choice();
+                panel.close();
+                m_rawWord.clear();
+                m_lastUndo.fresh=false;
+                RequestAction(pic,EditAction::CommitAndEnd,word+L" ");
+            }
+            return S_OK;
+        }
+        panel.close();
+#endif
         if (!m_rawWord.empty()) {
             m_lastUndo.fresh = false;
             if (wParam == VK_BACK) {
@@ -442,6 +476,10 @@ public:
                 } else {
                     StartCompositionWithText(ctx, ec, text);
                 }
+#ifdef YK_ENGLISH_PROBE
+                if (!m_rawWord.empty() && ConvertLive(m_rawWord)==text)
+                    panel.update(ctx,ec,m_composition,text);
+#endif
                 break;
 
             case EditAction::CommitAndEnd:
@@ -469,7 +507,13 @@ public:
     }
 
 private:
+#ifdef YK_ENGLISH_PROBE
+    CandidatePanel panel;
+#endif
     void ClearCompositionState() {
+#ifdef YK_ENGLISH_PROBE
+        panel.close();
+#endif
         if (m_composition) {
             m_composition->Release();
             m_composition = nullptr;
@@ -685,7 +729,9 @@ private:
 
 static const GUID kSupportCategories[] = {
     GUID_TFCAT_TIP_KEYBOARD,
+#ifndef YK_ENGLISH_PROBE
     GUID_TFCAT_TIPCAP_SECUREMODE,
+#endif
     GUID_TFCAT_TIPCAP_UIELEMENTENABLED,
     GUID_TFCAT_TIPCAP_INPUTMODECOMPARTMENT,
     GUID_TFCAT_TIPCAP_COMLESS,
@@ -783,7 +829,7 @@ extern "C" __declspec(dllexport) HRESULT __stdcall DllRegisterServer() {
     if (SUCCEEDED(hr) && profileMgr) {
         hr = profileMgr->RegisterProfile(
             CLSID_YangiKlaviyaturaTSF,
-            LANGID_UZBEK,
+            kProfileLanguage,
             GUID_PROFILE_YangiKlaviyatura,
             kProfileDesc,
             static_cast<ULONG>(wcslen(kProfileDesc)),
@@ -847,7 +893,7 @@ extern "C" __declspec(dllexport) HRESULT __stdcall DllUnregisterServer() {
             reinterpret_cast<void**>(&profileMgr))) && profileMgr) {
         profileMgr->UnregisterProfile(
             CLSID_YangiKlaviyaturaTSF,
-            LANGID_UZBEK,
+            kProfileLanguage,
             GUID_PROFILE_YangiKlaviyatura,
             0);
         profileMgr->Release();

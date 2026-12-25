@@ -27,6 +27,13 @@ jobs:
           tar -xzf data.tar.gz -C target\release\data
           Remove-Item data.tar.gz
           cargo run --release -p yangi-klaviyatura-engine --bin build_lexicon -- --data target\release\data
+      - name: Build standalone Desktop Preview
+        shell: pwsh
+        run: ./scripts/package-desktop.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-preview
+          path: target/desktop/Yangi-Klaviyatura-Desktop-Preview-*.exe
       - name: Package Windows Setup.exe
         shell: pwsh
         run: |
@@ -128,6 +135,11 @@ jobs:
           Eski lotin alifbosida yozilgan matnni avtomatik ravishda yangi o'zbek alifbosiga (\`ö\`, \`ğ\`, \`ş\`, \`ç\`) o'giradi — to'liq model + 947k so'zlik lug'at + Backspace undo + inglizcha \`o'clock\` himoyasi (T12) bilan.
 
           ---
+
+          ### Windows Desktop Preview
+          [![Made with Slint](https://raw.githubusercontent.com/kho-ja/yangi-klaviyatura/main/docs/assets/made-with-slint.png)](https://slint.dev/)
+
+          Yangi-Klaviyatura-Desktop-Preview paketida tizimga til qo‘shish shart emas. TSF bilan bir vaqtda ishlatmang.
 
           ### Windows 10 / 11 (TSF klaviatura)
           1. **\`Yangi-Ozbek-Klaviaturasi-${VERSION}-Setup.exe\`** ni yuklab oling va **Next → Install → Finish** bosing.

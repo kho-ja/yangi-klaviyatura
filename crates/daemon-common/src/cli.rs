@@ -41,7 +41,11 @@ pub fn load_launch_config(args: &[String]) -> LaunchConfig {
     let data_dir = resolve_data_dir(args);
 
     let mut engine = Engine::new();
-    let model_path = data_dir.join("model.bin");
+    let model_path = if cfg!(windows) && !data_dir.join("model.bin").exists() {
+        data_dir.join("model.ykmm")
+    } else {
+        data_dir.join("model.bin")
+    };
     let lexicon_path = yangi_klaviyatura_engine::lexicon::find_lexicon_path(&data_dir)
         .unwrap_or_else(|| data_dir.join("lexicon.bin"));
     let reject_path = data_dir.join("english_reject.txt");
@@ -164,7 +168,7 @@ fn resolve_data_dir(args: &[String]) -> PathBuf {
     }
     let candidates = default_data_candidates();
     for dir in &candidates {
-        if dir.join("model.bin").exists() {
+        if dir.join("model.bin").exists() || (cfg!(windows) && dir.join("model.ykmm").exists()) {
             return dir.clone();
         }
     }

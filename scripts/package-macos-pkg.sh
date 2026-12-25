@@ -29,7 +29,18 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/data" "$PAYLOAD/Library/
 
 cp "$BIN" "$APP/Contents/MacOS/yangi-klaviyatura-macos"
 chmod +x "$APP/Contents/MacOS/yangi-klaviyatura-macos"
-cp -f "$DATA_DIR/"* "$APP/Contents/Resources/data/"
+DEST="$APP/Contents/Resources/data"
+cd "$REPO_ROOT"
+for name in lexicon.bin english_reject.txt uz_UZ.aff; do
+    cp "$DATA_DIR/$name" "$DEST/"
+done
+cargo run --locked --release -p yangi-klaviyatura-engine --bin build_mapped -- "$DATA_DIR/model.bin" "$DEST/model.ykmm"
+cargo run --locked --release -p yangi-klaviyatura-engine --bin build_suggestions -- "$DEST"
+result="$("$APP/Contents/MacOS/yangi-klaviyatura-macos" --selftest "G'isht o'zbekcha ")"
+[[ "$result" == *"model: yuklangan"* && "$result" == *"Ğişt özbekça"* ]] || {
+    echo "Desktop selftest failed: $result" >&2
+    exit 1
+}
 
 cat > "$APP/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -74,7 +85,7 @@ cat > "$PAYLOAD/Library/LaunchAgents/uz.yangi-klaviyatura.plist" <<'EOF'
     <key>RunAtLoad</key>
     <true/>
     <key>KeepAlive</key>
-    <true/>
+    <dict><key>SuccessfulExit</key><false/></dict>
     <key>StandardOutPath</key>
     <string>/tmp/yangi-klaviyatura.log</string>
     <key>StandardErrorPath</key>

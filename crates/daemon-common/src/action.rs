@@ -138,6 +138,13 @@ impl Default for DaemonState {
 }
 
 impl DaemonState {
+    /// Tray va tezkor tugma uchun umumiy holat almashinuvi.
+    pub fn toggle(&mut self) -> bool {
+        self.enabled = !self.enabled;
+        self.engine.reset_word();
+        self.enabled
+    }
+
     pub fn new() -> Self {
         Self {
             engine: Engine::new(),
@@ -192,13 +199,10 @@ pub fn decide(event: &KeyEvent, state: &mut DaemonState) -> Action {
     // bosilish bitta almashuv beradi. `y_held` tekshiruvi bo'lmasa,
     // foydalanuvchi tugmani ushlab turganda klaviatura takrori (autorepeat)
     // vositani bir necha marta bir ketda almashtirdi.
-    if event.vk == vk::Y {
+    if event.vk == vk::Y && (!event.down || (event.ctrl && event.alt)) {
         if event.down {
             if event.ctrl && event.alt && !state.y_held {
-                state.enabled = !state.enabled;
-                // Holat o'zgarganda so'z holati tozalanadi — keyingi so'z
-                // to'g'ri boshlanadi.
-                state.engine.reset_word();
+                state.toggle();
                 state.y_held = true;
             }
         } else {
@@ -207,7 +211,7 @@ pub fn decide(event: &KeyEvent, state: &mut DaemonState) -> Action {
         return Action::PassThrough;
     }
 
-    if !event.down {
+    if !state.enabled || !event.down {
         return Action::PassThrough;
     }
 
@@ -229,10 +233,6 @@ pub fn decide(event: &KeyEvent, state: &mut DaemonState) -> Action {
         return Action::PassThrough;
     }
 
-    // O'chirilgan vosita — hech narsani konvertatsiya qilmaydi.
-    if !state.enabled {
-        return Action::PassThrough;
-    }
 
     // Ctrl/Alt bilan birga bosilgan tugmalar — ilova shortcut'lari.
     // Ulariga tegilmaydi.
@@ -284,6 +284,16 @@ mod tests {
     use super::*;
 
     /// Test yadrosi: lug'atli model (lug'at kichik, model yo'q).
+    #[test]
+    fn tray_toggle_clears_partial_word_and_passes_backspace() {
+        let mut s = state();
+        decide(&KeyEvent::char_down(0x4f, 'o'), &mut s);
+        assert!(!s.toggle());
+        assert_eq!(decide(&KeyEvent::special_down(vk::BACK), &mut s), Action::PassThrough);
+        assert!(s.toggle());
+        assert_eq!(decide(&KeyEvent::char_down(0xde, '’'), &mut s), Action::PassThrough);
+    }
+
     fn state() -> DaemonState {
         DaemonState::new()
     }
@@ -376,6 +386,13 @@ mod tests {
             let action = decide(&KeyEvent::special_down(key), &mut s);
             assert_eq!(action, Action::PassThrough, "vk={key:#x}");
         }
+    }
+
+    #[test]
+    fn plain_y_is_part_of_the_completion_prefix() {
+        let mut s = state();
+        decide(&KeyEvent::char_down(vk::Y, 'y'), &mut s);
+        assert_eq!(s.engine.completion_prefix(), "y");
     }
 
     #[test]

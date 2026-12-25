@@ -6,6 +6,7 @@
 
 pub mod action;
 pub mod cli;
+pub mod completion;
 pub mod settings;
 
 #[cfg(any(unix, test))]

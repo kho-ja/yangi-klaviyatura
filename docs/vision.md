@@ -52,3 +52,34 @@ oldin tayyor bo'lishi kerak — aks holda o'zbek interneti va kundalik
 yozuv yangi yozuvga **qisman** o'tadi (bir xil so'z boshqa dasturlarda
 boshqacha ko'rinadi) va bu aynan eng qimmatli muammo: bir xil so'z
 boshqa ko'rinishda bo'lsa, yozish sekinlashadi va xatolar ko'payadi.
+
+## Keyingi versiyalar uchun yo‘nalish
+
+Windows’da odatiy o‘rnatish mavjud klaviaturada ishlashi va alohida til
+qo‘shishni talab qilmasligi kerak. TSF ixtiyoriy qoladi. Kelajakda uni
+tray menyusidagi Sozlamalar orqali ulash imkonini ko‘rib chiqamiz.
+
+### Yozishda yordam
+
+1. **So‘zni to‘ldirish.** Yozilayotgan so‘zning boshiga mos variantlarni
+   lokal lug‘atdan topish va chastota bo‘yicha tartiblash. Keyin foydalanuvchi
+   tanlovlaridan qurilmaning o‘zida o‘rganish. Nimalarni saqlash, o‘rganishni
+   o‘chirish va tarixni tozalash tartibi hali ochiq.
+2. **Keyingi so‘zni bashorat qilish (kelajak uchun).** Masalan, foydalanuvchi
+   «Bugun havo » deb yozgach, yangi so‘zning birinchi harfini kutmasdan
+   «yaxşi» variantini taklif qilish. Bu alohida bosqich. Avval lokal
+   kontekst modelining sifati, tezligi va maxfiyligini baholaymiz.
+
+### Boshqaruv va reliz tartibi
+
+Tray ikonkasida ö nuqtalari ko‘z, ğ ustidagi yoy og‘iz, ş dumi esa
+ishlamayotgan holat belgisi bo‘lishini kichik o‘lchamlarda sinaymiz.
+Yoqib-o‘chirganda ekranda qisqa belgi ko‘rinadi. U fokusni olmaydi
+va tizim bildirishnomalariga tushmaydi.
+
+Tray menyusidan alohida Sozlamalar oynasi ochiladi. Har bir dastur uchun
+alohida holat saqlash dastlab o‘chiq bo‘ladi. Kelajakdagi boshqaruv
+paneli uchun holat va buyruqlarni oynadan mustaqil saqlashni ko‘rib chiqamiz.
+
+Avval Windows’da tekshiramiz. Keyin macOS va Linux’ga moslab, ikkala
+platformada ham sinovdan o‘tkazgach, keyingi versiyani chiqaramiz.

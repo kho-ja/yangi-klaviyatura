@@ -14,3 +14,10 @@ We decided that Yangi O'zbek Klaviaturasi **will** appear in Windows' Win+Space 
 - T9 (COM service, registration, uninstall) becomes a real shipping milestone, not an experiment; the ABI smoke build already committed is the first slice.
 - The COM DLL is never shipped partially registered: full build + Win+Space interactive verification required before distribution (per ADR-0008).
 - The conversion core (`crates/core`) must remain UI-free so both the daemon and the TSF shell reuse it.
+## Desktop preview amendment (2026-12-24)
+
+The per-user desktop preview uses the hook daemon and the current keyboard layout. Its installer never registers a language profile or removes an existing TSF profile. The TSF release remains a separate package. Use one converter at a time. Left-clicking the tray face and Ctrl+Alt+Y both reset the current word and toggle the daemon. The right-click menu also controls the language model independently.
+
+Build with `pwsh -NoProfile -File scripts/package-desktop.ps1` after preparing the release data. The preview ships the verified model.ykmm, lexicon.bin and a separate normalized suggestions.bin. The hook cannot type into higher-integrity processes. The tray face indicates the daemon toggle only.
+
+Windows Desktop registers Ctrl+Alt+L with MOD_NOREPEAT for alphabet switching. The shortcut follows the same command as Settings → Writing and preserves the power toggle. If another application owns the shortcut, the manual switch stays available. The introduction uses a single native EDIT with the shared keyboard path. Slint paints the surrounding instructions only.

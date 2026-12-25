@@ -13,32 +13,41 @@ DATA_URL="${YANGI_DATA_URL:-https://github.com/kho-ja/yangi-klaviyatura/releases
 mkdir -p "$APP_DIR" "$HOME/Library/LaunchAgents"
 
 if [ -f "$SCRIPT_DIR/yangi-klaviyatura-macos" ]; then
-    cp "$SCRIPT_DIR/yangi-klaviyatura-macos" "$BIN_PATH"
+    binary="$SCRIPT_DIR/yangi-klaviyatura-macos"
 else
     echo "Building yangi-klaviyatura-macos (release)..."
     cargo build --release --manifest-path "$REPO_ROOT/Cargo.toml" -p yangi-klaviyatura-macos
-    cp "$REPO_ROOT/target/release/yangi-klaviyatura-macos" "$BIN_PATH"
+    binary="$REPO_ROOT/target/release/yangi-klaviyatura-macos"
 fi
-chmod +x "$BIN_PATH"
 
 mkdir -p "$DATA_DST"
+stage="$(mktemp -d "$DATA_DST/.stage.XXXXXXXX")"
+bin_tmp="$(mktemp "$APP_DIR/.yk.XXXXXXXX")"
+trap 'rm -rf "$stage"; rm -f "$bin_tmp"' EXIT
 if [ -f "$SCRIPT_DIR/data/model.bin" ]; then
-    cp -f "$SCRIPT_DIR/data/"* "$DATA_DST/"
+    cp -f "$SCRIPT_DIR/data/"* "$stage/"
     echo "Copied model + lexicon to $DATA_DST"
 elif [ -f "$REPO_ROOT/target/release/data/model.bin" ]; then
-    cp -f "$REPO_ROOT/target/release/data/"* "$DATA_DST/"
+    cp -f "$REPO_ROOT/target/release/data/"* "$stage/"
     echo "Copied model + lexicon to $DATA_DST"
 elif [ ! -f "$DATA_DST/model.bin" ]; then
     echo "Downloading model + lexicon data bundle..."
-    tmp_tar="$(mktemp)"
+    tmp_tar="$stage/data.tar.gz"
     if curl -fSL "$DATA_URL" -o "$tmp_tar"; then
-        tar -xzf "$tmp_tar" -C "$DATA_DST"
+        tar -xzf "$tmp_tar" -C "$stage"
         echo "Installed model + lexicon to $DATA_DST"
     else
         echo "Warning: could not download data bundle; daemon will run with exact rules only."
     fi
     rm -f "$tmp_tar"
 fi
+
+for file in "$stage"/*; do
+    [ -f "$file" ] || continue
+    mv -f "$file" "$DATA_DST/"
+done
+install -m 755 "$binary" "$bin_tmp"
+mv -f "$bin_tmp" "$BIN_PATH"
 
 cat > "$PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -56,7 +65,7 @@ cat > "$PLIST" <<EOF
     <key>RunAtLoad</key>
     <true/>
     <key>KeepAlive</key>
-    <true/>
+    <dict><key>SuccessfulExit</key><false/></dict>
     <key>StandardOutPath</key>
     <string>$APP_DIR/daemon.log</string>
     <key>StandardErrorPath</key>

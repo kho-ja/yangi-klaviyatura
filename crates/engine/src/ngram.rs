@@ -322,9 +322,125 @@ mod tests {
         // men → o'qiyman bigram bor (bir marta, men 2 marta)
         let lp = m.log_prob(Some(oq), Some(men));
         let lp0 = m.log_prob(Some(oq), None);
-        assert!(lp > lp0, "bigram should beat unigram backoff: {lp} vs {lp0}");
+        assert!(
+            lp > lp0,
+            "bigram should beat unigram backoff: {lp} vs {lp0}"
+        );
         // OOV eng past
         assert!(m.log_prob(None, None) < lp0);
         let _ = std::fs::remove_file(&p);
+    }
+}
+
+/// Faqat .ykmm fayli tanlanganda xaritalangan indeksni ishlatadi.
+pub(crate) enum RuntimeModel {
+    Heap(NgramModel),
+    Mapped(crate::lexicon::MmapLexicon, u64),
+}
+
+impl RuntimeModel {
+    pub(crate) fn load(path: &Path) -> std::io::Result<Self> {
+        if path.extension().and_then(|v| v.to_str()) != Some("ykmm") {
+            return NgramModel::load(path).map(Self::Heap);
+        }
+        let map = crate::lexicon::MmapLexicon::load(path)?;
+        let total = map
+            .get("YKNG1")
+            .filter(|n| *n > 0)
+            .ok_or_else(|| bad("missing YKNG1"))?;
+        Ok(Self::Mapped(map, total))
+    }
+    pub(crate) fn id(&self, w: &str) -> Option<u32> {
+        match self {
+            Self::Heap(m) => m.id(w),
+            Self::Mapped(map, _) => u32::try_from(map.get(&format!("w{w}"))?.checked_sub(1)?).ok(),
+        }
+    }
+    pub(crate) fn log_prob(&self, w: Option<u32>, prev: Option<u32>) -> f64 {
+        let (map, total) = match self {
+            Self::Heap(m) => return m.log_prob(w, prev),
+            Self::Mapped(map, total) => (map, *total as f64),
+        };
+        let Some(w) = w else {
+            return (BACKOFF * BACKOFF / (total * 10.)).ln();
+        };
+        let uni = |id: u32| map.get(&format!("u{id:08x}")).unwrap_or(0) as f64;
+        if let Some(p) = prev {
+            if let Some(n) = map.get(&format!("b{p:08x}{w:08x}")) {
+                let denom = uni(p);
+                if denom > 0. {
+                    return (n as f64).ln() - denom.ln();
+                }
+            }
+            return BACKOFF.ln() + (uni(w) / total).ln();
+        }
+        (uni(w) / total).ln()
+    }
+}
+
+/// Sukutdagi modelni o'zgartirmasdan FST indeksini atomik yozadi.
+/// Nol identifikatori ham saqlanishi uchun so'z raqamiga bir qo'shiladi.
+pub fn build_mapped(source: &Path, dest: &Path) -> std::io::Result<u64> {
+    if dest.extension().and_then(|s| s.to_str()) != Some("ykmm") || dest == source {
+        return Err(bad("expected separate .ykmm output"));
+    }
+    let m = NgramModel::load(source)?;
+    let mut entries = std::collections::BTreeMap::new();
+    entries.insert("YKNG1".into(), m.total);
+    for (i, w) in m.vocab.iter().enumerate() {
+        entries.insert(format!("w{w}"), i as u64 + 1);
+        entries.insert(format!("u{i:08x}"), m.uni[i]);
+    }
+    for (&(p, w), &n) in &m.bi {
+        entries.insert(format!("b{p:08x}{w:08x}"), n as u64);
+    }
+    let size = crate::lexicon::write_binary_lexicon(&entries, dest)?;
+    drop(entries);
+    let check = RuntimeModel::load(dest)?;
+    for (i, w) in m.vocab.iter().enumerate() {
+        let id = Some(i as u32);
+        if check.id(w) != id
+            || check.log_prob(id, None) != m.log_prob(id, None)
+            || check.log_prob(id, id) != m.log_prob(id, id)
+        {
+            return Err(bad("unigram mismatch"));
+        }
+    }
+    for &(p, w) in m.bi.keys() {
+        if check.log_prob(Some(w), Some(p)) != m.log_prob(Some(w), Some(p)) {
+            return Err(bad("bigram mismatch"));
+        }
+    }
+    if check.log_prob(None, None) != m.log_prob(None, None) {
+        return Err(bad("OOV mismatch"));
+    }
+    Ok(size)
+}
+
+#[cfg(test)]
+mod mapped_tests {
+    use super::*;
+
+    #[test]
+    fn mapped_matches_heap_and_rejects_wrong_index() {
+        let dir = std::env::temp_dir().join(format!("yk-mapped-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("model.bin");
+        let dest = dir.join("model.ykmm");
+        let mut counter = TrainCounter::new();
+        counter.push_line(&["söz".into(), "iş".into(), "söz".into()]);
+        counter.save(&source, 1, 1).unwrap();
+        build_mapped(&source, &dest).unwrap();
+        {
+            let m = RuntimeModel::load(&dest).unwrap();
+            assert_eq!(m.id("söz"), Some(0));
+            assert_eq!(m.id("iş"), Some(1));
+            assert_eq!(m.id("x"), None);
+        }
+        crate::lexicon::write_binary_lexicon(&Default::default(), &dest).unwrap();
+        assert!(RuntimeModel::load(&dest).is_err());
+        std::fs::remove_file(source).unwrap();
+        std::fs::remove_file(dest).unwrap();
+        std::fs::remove_dir(dir).unwrap();
     }
 }

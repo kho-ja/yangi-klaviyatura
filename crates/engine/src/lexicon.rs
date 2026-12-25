@@ -143,6 +143,15 @@ pub struct MmapLexicon {
 }
 
 impl MmapLexicon {
+    /// Prefiksga mos yozuvlarni chastotasi bilan tartibda uzatadi.
+    pub fn visit_prefix(&self, prefix: &str, mut visit: impl FnMut(&str, u64)) {
+        use fst::{Automaton, IntoStreamer, Streamer};
+        let mut stream = self.map.search(fst::automaton::Str::new(prefix).starts_with()).into_stream();
+        while let Some((key, frequency)) = stream.next() {
+            if let Ok(word) = std::str::from_utf8(key) { visit(word, frequency); }
+        }
+    }
+
     /// `lexicon.bin` faylini read-only `mmap` orqali ochadi (ruxsat bo'lmasa xotiraga o'qiydi).
     pub fn load(path: &Path) -> io::Result<Self> {
         let file = File::open(path)?;

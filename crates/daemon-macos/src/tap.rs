@@ -3,12 +3,12 @@
 //! Ishlash uchun macOS **System Settings → Privacy & Security → Accessibility**
 //! ruxsati talab qilinadi.
 
+use crate::desktop::Desktop;
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use yangi_klaviyatura_core::Output;
-use yangi_klaviyatura_daemon_common::action::{self, Action, DaemonState, KeyEvent};
+use yangi_klaviyatura_daemon_common::action::{Action, KeyEvent};
 
 use crate::events::*;
 use crate::keymap::{cg_keycode_to_vk, KVK_DELETE};
@@ -47,13 +47,6 @@ type CGEventTapCallBack = extern "C" fn(
     user_info: *mut c_void,
 ) -> CGEventRef;
 
-#[link(name = "ApplicationServices", kind = "framework")]
-extern "C" {
-    static kAXTrustedCheckOptionPrompt: CFStringRef;
-    fn AXIsProcessTrusted() -> bool;
-    fn AXIsProcessTrustedWithOptions(options: *const c_void) -> bool;
-}
-
 #[link(name = "CoreGraphics", kind = "framework")]
 extern "C" {
     fn CGEventTapCreate(
@@ -91,15 +84,7 @@ extern "C" {
 #[link(name = "CoreFoundation", kind = "framework")]
 extern "C" {
     static kCFRunLoopCommonModes: CFStringRef;
-    static kCFBooleanTrue: *const c_void;
-    fn CFDictionaryCreate(
-        allocator: *const c_void,
-        keys: *const *const c_void,
-        values: *const *const c_void,
-        num_values: isize,
-        key_callbacks: *const c_void,
-        value_callbacks: *const c_void,
-    ) -> *const c_void;
+    fn CFMachPortInvalidate(port: CFMachPortRef);
     fn CFMachPortCreateRunLoopSource(
         allocator: *const c_void,
         port: CFMachPortRef,
@@ -107,104 +92,76 @@ extern "C" {
     ) -> CFRunLoopSourceRef;
     fn CFRunLoopGetCurrent() -> CFRunLoopRef;
     fn CFRunLoopAddSource(rl: CFRunLoopRef, source: CFRunLoopSourceRef, mode: CFStringRef);
-    fn CFRunLoopRun();
+
     fn CFRelease(cf: *const c_void);
 }
 
-static DEBUG: AtomicBool = AtomicBool::new(false);
+extern "C" {
+    fn yk_run(ctx: *mut c_void, start: unsafe extern "C" fn(*mut c_void) -> bool);
+    fn yk_popup_visible() -> bool;
+    fn yk_ready() -> bool;
+    fn yk_scope() -> u64;
+    fn yk_toggle(index: i32);
+    fn yk_show(text: *const std::ffi::c_char);
+}
 
-pub fn set_debug(enabled: bool) {
-    DEBUG.store(enabled, Ordering::Relaxed);
+fn show(text: &str) {
+    let s = std::ffi::CString::new(text).ok();
+    // SAFETY: AppKit nusxani shu oqimda oladi, ko'rsatkichni saqlamaydi.
+    unsafe { yk_show(s.as_ref().map_or(std::ptr::null(), |s| s.as_ptr())) }
 }
 
 struct TapContext {
-    state: Mutex<DaemonState>,
+    state: Mutex<Desktop>,
     tap: CFMachPortRef,
 }
 
-/// macOS Accessibility ruxsatini so'raydi va foydalanuvchi yoqqunicha kutadi.
-unsafe fn ensure_accessibility_permission() {
-    if AXIsProcessTrusted() {
-        return;
-    }
-    let key = kAXTrustedCheckOptionPrompt;
-    let val = kCFBooleanTrue;
-    let dict = CFDictionaryCreate(
-        std::ptr::null(),
-        &key,
-        &val,
-        1,
-        std::ptr::null(),
-        std::ptr::null(),
-    );
-    let trusted = if !dict.is_null() {
-        let ok = AXIsProcessTrustedWithOptions(dict);
-        CFRelease(dict);
-        ok
-    } else {
-        AXIsProcessTrusted()
-    };
-    if trusted {
-        return;
-    }
-
-    println!("[yangi-klaviyatura] macOS Accessibility ruxsati kutilmoqda...");
-    println!("  Ochilgan oynadan 'Open System Settings' ni bosib ruxsat bering.");
-    while !AXIsProcessTrusted() {
-        std::thread::sleep(std::time::Duration::from_secs(2));
-    }
-    println!("[yangi-klaviyatura] Accessibility ruxsati berildi!");
-}
-
-/// `CGEventTap` ni ishga tushiradi va joriy oqimni `CFRunLoopRun` bilan bloklaydi.
-pub fn run(state: DaemonState) {
+pub fn run(state: Desktop) {
     // SAFETY: CoreGraphics/CoreFoundation C-API chaqiruvlari; `ctx_ptr` butun
-    // `CFRunLoopRun` davomida yaroqli bo'lib, faqat loop tugagach ozod qilinadi.
+    // `yk_run` davomida yaroqli bo'lib, faqat loop tugagach ozod qilinadi.
     unsafe {
-        ensure_accessibility_permission();
-
-        let mask: CGEventMask = MASK;
         let ctx = Box::new(TapContext {
             state: Mutex::new(state),
             tap: std::ptr::null_mut(),
         });
         let ctx_ptr = Box::into_raw(ctx);
 
+        yk_run(ctx_ptr.cast(), start_tap);
+        let ctx = Box::from_raw(ctx_ptr);
+        if !ctx.tap.is_null() {
+            CFMachPortInvalidate(ctx.tap);
+            CFRelease(ctx.tap);
+        }
+    }
+}
+
+// Called on the AppKit main loop only after Accessibility authorization.
+unsafe extern "C" fn start_tap(data: *mut c_void) -> bool {
+    unsafe {
         let tap = CGEventTapCreate(
             KCG_SESSION_EVENT_TAP,
             KCG_HEAD_INSERT_EVENT_TAP,
             KCG_EVENT_TAP_OPTION_DEFAULT,
-            mask,
+            MASK,
             event_callback,
-            ctx_ptr as *mut c_void,
+            data,
         );
         if tap.is_null() {
-            let _ = Box::from_raw(ctx_ptr);
-            eprintln!("[yangi-klaviyatura] CGEventTapCreate muvaffaqiyatsiz tugadi.");
-            eprintln!("  Accessibility ruxsatini tekshiring (System Settings → Privacy & Security → Accessibility).");
-            std::process::exit(1);
+            return false;
         }
-
-        (*ctx_ptr).tap = tap;
-
         let source = CFMachPortCreateRunLoopSource(std::ptr::null(), tap, 0);
         if source.is_null() {
             CFRelease(tap);
-            let _ = Box::from_raw(ctx_ptr);
-            eprintln!("[yangi-klaviyatura] CFMachPortCreateRunLoopSource muvaffaqiyatsiz tugadi.");
-            std::process::exit(1);
+            return false;
         }
-
+        (*data.cast::<TapContext>()).tap = tap;
         let run_loop = CFRunLoopGetCurrent();
         CFRunLoopAddSource(run_loop, source, kCFRunLoopCommonModes);
         CGEventTapEnable(tap, true);
 
         println!("[yangi-klaviyatura] macOS CGEventTap faol.");
-        CFRunLoopRun();
-
         CFRelease(source);
-        CFRelease(tap);
-        let _ = Box::from_raw(ctx_ptr);
+        true
     }
 }
 
@@ -218,13 +175,17 @@ extern "C" fn event_callback(
         return event;
     }
     // SAFETY: `user_info` `run()` ichida `Box::into_raw(ctx)` bilan yaratilgan va
-    // `CFRunLoopRun()` tugamaguncha ozod qilinmaydi.
+    // `yk_run()` tugamaguncha ozod qilinmaydi.
     let ctx = unsafe { &*(user_info as *const TapContext) };
 
     // Tizim vaqtinchalik o'chirib qo'ysa — darhol qayta yoqamiz.
     if event_type == KCG_EVENT_TAP_DISABLED_BY_TIMEOUT
         || event_type == KCG_EVENT_TAP_DISABLED_BY_USER_INPUT
     {
+        if let Ok(mut st) = ctx.state.try_lock() {
+            st.reset();
+            show("");
+        }
         if !ctx.tap.is_null() {
             // SAFETY: `ctx.tap` `CGEventTapCreate` qaytargan yaroqli `CFMachPortRef`.
             unsafe { CGEventTapEnable(ctx.tap, true) };
@@ -232,9 +193,15 @@ extern "C" fn event_callback(
         return event;
     }
 
+    // The AppKit timer clears readiness when permission is revoked.
+    if !unsafe { yk_ready() } {
+        return event;
+    }
+
     if resets_word(event_type) {
-        if let Ok(mut st) = ctx.state.lock() {
-            st.engine.reset_word();
+        if let Ok(mut st) = ctx.state.try_lock() {
+            st.reset();
+            show("");
         }
         return event;
     }
@@ -253,8 +220,9 @@ extern "C" fn event_callback(
     // Command (⌘) bosilgan — macOS tizim shortcutlari (⌘C, ⌘V, ⌘Tab...) hech qachon tegilmaydi.
     if (flags & KCG_EVENT_FLAG_MASK_COMMAND) != 0 {
         if event_type == KCG_EVENT_KEY_DOWN {
-            if let Ok(mut st) = ctx.state.lock() {
-                st.engine.reset_word();
+            if let Ok(mut st) = ctx.state.try_lock() {
+                st.reset();
+                show("");
             }
         }
         return event;
@@ -267,44 +235,53 @@ extern "C" fn event_callback(
     let alt = (flags & KCG_EVENT_FLAG_MASK_ALTERNATE) != 0;
     let shift = (flags & KCG_EVENT_FLAG_MASK_SHIFT) != 0;
 
-    let ch = if down && !ctrl && !alt {
-        read_unicode_char(event)
-    } else {
-        None
+    if !down {
+        return event;
+    }
+    let Ok(mut st) = ctx.state.try_lock() else {
+        return event;
     };
-
-    let vk = cg_keycode_to_vk(keycode);
+    if ctrl && alt && !shift && matches!(keycode, 0x25 | 0x10) {
+        st.reset();
+        // SAFETY: 8 — kCGKeyboardEventAutorepeat, menyu indeksi 0 yoki 1.
+        unsafe {
+            if CGEventGetIntegerValueField(event, 8) == 0 {
+                yk_toggle(i32::from(keycode == 0x25));
+            }
+        }
+        return std::ptr::null_mut();
+    }
+    // SAFETY: Tap va AppKit bitta asosiy oqimda ishlaydi.
+    let scope = unsafe { yk_scope() };
+    if scope == 0 || ctrl || alt {
+        st.reset();
+        show("");
+        return event;
+    }
+    // SAFETY: AppKit holati faqat asosiy oqimda tekşiriladi.
+    if matches!(keycode, 36 | 48 | 53 | 76 | 125 | 126) && !unsafe { yk_popup_visible() } {
+        st.dismiss_suggestions();
+    }
     let key_event = KeyEvent {
-        vk,
+        vk: cg_keycode_to_vk(keycode),
         down,
         injected: false,
         ctrl,
         alt,
         shift,
-        ch,
+        ch: read_unicode_char(event),
     };
-
-    let action = match ctx.state.lock() {
-        Ok(mut st) => {
-            let was_enabled = st.enabled;
-            let act = action::decide(&key_event, &mut st);
-            if st.enabled != was_enabled {
-                println!(
-                    "[yangi-klaviyatura] holat: {}",
-                    if st.enabled { "YOQILDI" } else { "O'CHIRILDI" }
-                );
-            }
-            act
+    let action = st.key(scope, &key_event, keycode);
+    if matches!(&action,Action::Execute(outputs) if !outputs.is_empty()) {
+        // SAFETY: Asosiy oqimda yozishdan oldin maydon o'zgarmaganini tekshiramiz.
+        if unsafe { yk_scope() } != scope {
+            st.reset();
+            show("");
+            return event;
         }
-        Err(_) => return event,
-    };
-
-    if DEBUG.load(Ordering::Relaxed) && down {
-        eprintln!(
-            "[debug] keycode={keycode:#04x} vk={vk:#04x} ch={ch:?} ctrl={ctrl} alt={alt} shift={shift} -> {action:?}"
-        );
     }
-
+    show(&st.display());
+    drop(st);
     match action {
         Action::PassThrough | Action::Ignore => event,
         Action::Execute(outputs) => {
@@ -326,7 +303,11 @@ fn read_unicode_char(event: CGEventRef) -> Option<char> {
     }
     let slice = &buf[..len.min(buf.len())];
     let s = String::from_utf16_lossy(slice);
-    let ch = s.chars().next()?;
+    let mut chars = s.chars();
+    let ch = chars.next()?;
+    if chars.next().is_some() || ch == char::REPLACEMENT_CHARACTER {
+        return None;
+    }
     // Control belgilarni (\x08, \x1B, \x7F) oddiy harf deb qabul qilmaymiz;
     // Enter (\r / \n) va Tab (\t) so'z chegarasi sifatida o'tadi.
     if ch.is_control() && !matches!(ch, '\r' | '\n' | '\t') {

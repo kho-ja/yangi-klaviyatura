@@ -28,7 +28,7 @@ use std::collections::HashSet;
 
 use crate::candidate::task1_candidates;
 use crate::normalize::{convert_digraphs, is_word_char, normalize_apostrophes, to_new_alphabet};
-use crate::ngram::NgramModel;
+use crate::ngram::{NgramModel, RuntimeModel};
 use yangi_klaviyatura_core::{Converter, Output};
 
 /// Lug'atda topilgan so'z uchun beriladigan qo'shimcha ball.
@@ -90,7 +90,7 @@ pub struct Engine {
     rules: Rules,
     /// Bigram model — so'z chegarasida qaror uchun. Yo'q bo'lsa faqat
     /// aniq qidalar ishlaydi.
-    model: Option<NgramModel>,
+    model: Option<RuntimeModel>,
     /// Lug'at (yangi alifbo shaklida). So'z tanib olish uchun.
     /// Hosila shakllar ham topiladi (suffixni olib tashlab asosni tekshirish).
     lexicon: Option<lexicon::WordList>,
@@ -125,6 +125,11 @@ struct WordState {
 }
 
 impl Engine {
+    /// Himoyalangan tokenlar uchun taklif ko'rsatilmaydi.
+    pub fn completion_prefix(&self) -> &str {
+        if self.protected_token { "" } else { &self.word.emitted }
+    }
+
     /// Faqat aniq qoidalar bilan ishlaydigan yadro.
     pub fn new() -> Self {
         Self {
@@ -146,7 +151,7 @@ impl Engine {
     /// Model + lug'at bilan to'liq yadro.
     pub fn with_model(model: NgramModel, lexicon: HashSet<String>) -> Self {
         Self {
-            model: Some(model),
+            model: Some(RuntimeModel::Heap(model)),
             lexicon: Some(lexicon::WordList::new(lexicon, Vec::new())),
             ..Self::new()
         }
@@ -212,7 +217,7 @@ impl Engine {
         reject_path: Option<&std::path::Path>,
         suffix_path: Option<&std::path::Path>,
     ) -> bool {
-        let Ok(model) = NgramModel::load(model_path) else {
+        let Ok(model) = RuntimeModel::load(model_path) else {
             return false;
         };
         if let Some(rp) = reject_path {

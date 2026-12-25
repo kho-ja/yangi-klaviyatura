@@ -18,6 +18,8 @@ if [ ! -f "$DATA_DIR/model.bin" ]; then
     exit 1
 fi
 
+cargo run --locked --release --manifest-path "$REPO_ROOT/Cargo.toml" -p yangi-klaviyatura-engine --bin build_suggestions -- "$DATA_DIR"
+
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
@@ -41,7 +43,8 @@ echo 'KERNEL=="uinput", MODE="0660", GROUP="input", OPTIONS+="static_node=uinput
 cat > "$PKG_ROOT/usr/lib/systemd/user/yangi-klaviyatura.service" <<'EOF'
 [Unit]
 Description=Yangi O'zbek Klaviaturasi (evdev + uinput)
-After=graphical-session.target
+PartOf=graphical-session.target
+After=graphical-session-pre.target
 
 [Service]
 ExecStart=/usr/bin/yangi-klaviyatura-linux --data /usr/share/yangi-klaviyatura/data
@@ -49,7 +52,7 @@ Restart=on-failure
 RestartSec=2
 
 [Install]
-WantedBy=default.target
+WantedBy=graphical-session.target
 EOF
 
 INSTALLED_SIZE="$(du -sk "$PKG_ROOT/usr" "$PKG_ROOT/etc" | awk '{s+=$1} END {print s}')"
@@ -60,6 +63,7 @@ Version: ${VERSION}
 Section: utils
 Priority: optional
 Architecture: ${ARCH}
+Depends: python3, python3-gi, python3-gi-cairo, gir1.2-gtk-3.0, gir1.2-atspi-2.0, at-spi2-core
 Installed-Size: ${INSTALLED_SIZE}
 Maintainer: kho-ja <https://github.com/kho-ja/yangi-klaviyatura>
 Homepage: https://github.com/kho-ja/yangi-klaviyatura

@@ -12,7 +12,7 @@ use std::time::Duration;
 use evdev::uinput::{VirtualDevice, VirtualDeviceBuilder};
 use evdev::{AttributeSet, Device, EventType, InputEvent, Key};
 use yangi_klaviyatura_core::Output;
-use yangi_klaviyatura_daemon_common::action::{self, Action, DaemonState, KeyEvent};
+use yangi_klaviyatura_daemon_common::action::{Action, DaemonState, KeyEvent};
 
 use crate::keymap::{
     char_to_evdev_stroke, evdev_code_to_char, evdev_code_to_vk, unicode_hex_keys, KEY_BACKSPACE,
@@ -23,12 +23,6 @@ use crate::keymap::{
 const VIRTUAL_DEVICE_NAME: &str = "Yangi O'zbek Klaviaturasi";
 
 static RUNNING: AtomicBool = AtomicBool::new(true);
-static DEBUG: AtomicBool = AtomicBool::new(false);
-
-pub fn set_debug(enabled: bool) {
-    DEBUG.store(enabled, Ordering::Relaxed);
-}
-
 extern "C" fn handle_signal(_sig: libc::c_int) {
     RUNNING.store(false, Ordering::SeqCst);
 }
@@ -60,6 +54,16 @@ impl Modifiers {
         self.lmeta || self.rmeta
     }
 
+    fn shortcut(&self, code: u16, value: i32) -> Option<&'static str> {
+        if value != 1 || !self.ctrl() || !self.lalt || self.ralt || self.shift() || self.meta() {
+            return None;
+        }
+        match code {
+            crate::keymap::KEY_L => Some("alphabet"),
+            crate::keymap::KEY_Y => Some("power"),
+            _ => None,
+        }
+    }
     fn update(&mut self, code: u16, value: i32) -> bool {
         let pressed = value != 0;
         match code {
@@ -82,7 +86,16 @@ impl Modifiers {
     }
 }
 
-pub fn run(mut state: DaemonState) {
+pub fn run(state: DaemonState, dictionary: Option<crate::completion::Dictionary>) {
+    let mut desktop = crate::desktop::Desktop::new(state, dictionary, &crate::panel::load());
+    let mut panel = match crate::panel::Panel::start() {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("GTK: {e}");
+            return;
+        }
+    };
+
     // SAFETY: `handle_signal` faqat async-signal-safe `AtomicBool::store` bajaradi.
     unsafe {
         libc::signal(libc::SIGINT, handle_signal as *const () as usize);
@@ -95,7 +108,9 @@ pub fn run(mut state: DaemonState) {
     let mut keyboards = find_keyboards();
     if keyboards.is_empty() {
         eprintln!("[yangi-klaviyatura] hech qanday klaviatura topilmadi (/dev/input/event*).");
-        eprintln!("  Foydalanuvchini 'input' guruhiga qo'shing yoki docs/install-linux.md ni ko'ring.");
+        eprintln!(
+            "  Foydalanuvchini 'input' guruhiga qo'shing yoki docs/install-linux.md ni ko'ring."
+        );
         std::process::exit(1);
     }
 
@@ -108,15 +123,20 @@ pub fn run(mut state: DaemonState) {
         }
     };
 
-    for (path, dev) in &mut keyboards {
+    keyboards.retain_mut(|(path, dev)| {
         if let Err(e) = dev.grab() {
             eprintln!("[yangi-klaviyatura] ogohlantirish: {path} grab qilinmadi: {e}");
+            false
         } else {
             println!(
                 "[yangi-klaviyatura] ulandi: {} ({path})",
                 dev.name().unwrap_or("klaviatura")
             );
+            true
         }
+    });
+    if keyboards.is_empty() {
+        return;
     }
 
     let mut mods = Modifiers::default();
@@ -135,7 +155,10 @@ pub fn run(mut state: DaemonState) {
             .collect();
 
         // SAFETY: `pollfds` yaroqli `libc::pollfd` massivi va uning uzunligi aniq berilgan.
-        let ready = unsafe { libc::poll(pollfds.as_mut_ptr(), pollfds.len() as libc::nfds_t, 100) };
+        let ready = unsafe { libc::poll(pollfds.as_mut_ptr(), pollfds.len() as libc::nfds_t, 20) };
+        if !panel.poll(&mut desktop) {
+            break;
+        }
         if ready <= 0 {
             continue;
         }
@@ -163,24 +186,30 @@ pub fn run(mut state: DaemonState) {
                     continue;
                 }
 
-                // Yutilgan tugmaning qo'yilishini ham yutamiz.
-                if value == 0 && swallowed_down.remove(&code) {
-                    continue;
-                }
-
-                // Super/Meta bosilgan — desktop shortcutlariga tegmaymiz.
-                if mods.meta() {
-                    if value == 1 {
-                        state.engine.reset_word();
+                if value == 0 {
+                    if !swallowed_down.remove(&code) {
+                        let _ = vdev.emit(&[ev]);
                     }
-                    let _ = vdev.emit(&[ev]);
                     continue;
                 }
-
-                let down = value == 1 || value == 2;
+                if value == 2 && swallowed_down.contains(&code) {
+                    continue;
+                }
+                let down = true;
                 let ctrl = mods.ctrl();
                 let alt = mods.alt();
                 let shift = mods.shift();
+                if mods.meta() {
+                    desktop.reset();
+                    panel.update(&desktop);
+                    let _ = vdev.emit(&[ev]);
+                    continue;
+                }
+                if let Some(command) = mods.shortcut(code, value) {
+                    panel.command(&mut desktop, command);
+                    swallowed_down.insert(code);
+                    continue;
+                }
                 let ch = if down && !ctrl && !alt {
                     evdev_code_to_char(code, shift, mods.caps_lock)
                 } else {
@@ -198,21 +227,8 @@ pub fn run(mut state: DaemonState) {
                     ch,
                 };
 
-                let was_enabled = state.enabled;
-                let act = action::decide(&key_event, &mut state);
-                if state.enabled != was_enabled {
-                    println!(
-                        "[yangi-klaviyatura] holat: {}",
-                        if state.enabled { "YOQILDI" } else { "O'CHIRILDI" }
-                    );
-                }
-
-                if DEBUG.load(Ordering::Relaxed) && down {
-                    eprintln!(
-                        "[debug] code={code} vk={vk:#04x} ch={ch:?} ctrl={ctrl} alt={alt} shift={shift} -> {act:?}"
-                    );
-                }
-
+                let act = desktop.press(code, key_event, panel.editable());
+                panel.update(&desktop);
                 match act {
                     Action::PassThrough | Action::Ignore => {
                         let _ = vdev.emit(&[ev]);
@@ -221,7 +237,9 @@ pub fn run(mut state: DaemonState) {
                         if down {
                             swallowed_down.insert(code);
                         }
-                        emit_outputs(&mut vdev, &outputs, &mods);
+                        if !outputs.is_empty() {
+                            emit_outputs(&mut vdev, &outputs, &mods);
+                        }
                     }
                 }
             }
@@ -284,7 +302,7 @@ fn emit_outputs(vdev: &mut VirtualDevice, outputs: &[Output], mods: &Modifiers) 
 
     for output in outputs {
         match output {
-            Output::Insert(text) => emit_text(vdev, text),
+            Output::Insert(text) => emit_text(vdev, text, mods.caps_lock),
             Output::Replace {
                 delete_before,
                 text,
@@ -292,7 +310,7 @@ fn emit_outputs(vdev: &mut VirtualDevice, outputs: &[Output], mods: &Modifiers) 
                 for _ in 0..*delete_before {
                     tap_key(vdev, KEY_BACKSPACE);
                 }
-                emit_text(vdev, text);
+                emit_text(vdev, text, mods.caps_lock);
             }
         }
     }
@@ -305,9 +323,10 @@ fn emit_outputs(vdev: &mut VirtualDevice, outputs: &[Output], mods: &Modifiers) 
     }
 }
 
-fn emit_text(vdev: &mut VirtualDevice, text: &str) {
+fn emit_text(vdev: &mut VirtualDevice, text: &str, caps: bool) {
     for ch in text.chars() {
         if let Some((code, need_shift)) = char_to_evdev_stroke(ch) {
+            let need_shift = need_shift ^ (caps && ch.is_ascii_alphabetic());
             if need_shift {
                 emit_key(vdev, KEY_LEFTSHIFT, true);
             }
@@ -327,6 +346,29 @@ fn emit_text(vdev: &mut VirtualDevice, text: &str) {
             }
             tap_key(vdev, KEY_ENTER);
             thread::sleep(Duration::from_millis(2));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::keymap::{KEY_L, KEY_Y};
+    #[test]
+    fn shortcut_press_only() {
+        let mut m = Modifiers::default();
+        m.update(KEY_LEFTCTRL, 1);
+        m.update(KEY_LEFTALT, 1);
+        assert_eq!(m.shortcut(KEY_L, 1), Some("alphabet"));
+        assert_eq!(m.shortcut(KEY_Y, 1), Some("power"));
+        for value in [0, 2] {
+            assert_eq!(m.shortcut(KEY_Y, value), None);
+            assert_eq!(m.shortcut(KEY_L, value), None);
+        }
+        for code in [KEY_RIGHTALT, KEY_LEFTSHIFT, KEY_LEFTMETA] {
+            m.update(code, 1);
+            assert_eq!(m.shortcut(KEY_L, 1), None);
+            m.update(code, 0);
         }
     }
 }
