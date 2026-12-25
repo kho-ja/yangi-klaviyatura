@@ -44,7 +44,7 @@ export component Journey inherits Rectangle {
     }
     if page==1:Rectangle{
         x:root.cx - 155px;y:root.cy + 14px;width:310px;height:52px;border-radius:26px;background:#071a21;border-width:1px;border-color:#ffffff38;
-        for title[i] in ["Yangi alifbo","Eski alifbo"]:Rectangle {
+        for title[i] in ["Yangi alifbo","Eski yozuv"]:Rectangle {
             property<bool> on:root.old==(i==1);
             x:5px + i*150px;y:5px;width:150px;height:42px;border-radius:21px;background:on ? root.mint : transparent;
             Text{text:title;font-size:14px;color:parent.on ? #12372e : white;horizontal-alignment:center;vertical-alignment:center;}

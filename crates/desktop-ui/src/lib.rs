@@ -6,7 +6,7 @@ use slint::{
     },
     ComponentHandle, PhysicalSize, Rgb8Pixel,
 };
-use std::rc::Rc;
+use std::{cell::OnceCell, rc::Rc};
 
 slint::slint! {
 #[edition = "1.19"]
@@ -77,7 +77,7 @@ export component Suggestions inherits Window {
         }
         if !menu && root.screen!=4:Rectangle{x:208px;y:326px;width:parent.width - 230px;height:48px;border-radius:10px;background:#f3f8f6;
             Text{x:13px;vertical-alignment:center;text:"Yoqiş va öçiriş";font-size:13px;color:#425b56;}
-            Text{x:parent.width - 122px;vertical-alignment:center;text:root.shortcut;font-size:14px;font-weight:600;color:#086756;}
+            Text{x:140px;width:parent.width - 154px;horizontal-alignment:right;vertical-alignment:center;text:root.shortcut;font-size:14px;font-weight:600;color:#086756;}
         }
     }
     if screen==0: Rectangle {
@@ -116,6 +116,92 @@ impl Platform for Host {
     }
 }
 
+/// Platformaga mos asosiy shriftni tanlaydi, chunki Windows shrifti macOS/Linux da mavjud emas.
+pub fn default_font_family() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "Helvetica Neue"
+    } else if cfg!(target_os = "windows") {
+        "Segoe UI"
+    } else {
+        "sans-serif"
+    }
+}
+
+/// macOS da klaviaturani yoqish/o‘chirish yorlig‘i — sozlamalar va tanishtiruvda bir xil bo‘lishi uchun.
+pub fn macos_shortcut_label() -> &'static str {
+    "Ctrl + Option + Y"
+}
+
+/// Joriy platforma uchun klaviaturani yoqish/o‘chirish yorlig‘i.
+pub fn default_shortcut_label() -> &'static str {
+    if cfg!(target_os = "macos") {
+        macos_shortcut_label()
+    } else {
+        "Ctrl + Alt + Y"
+    }
+}
+
+/// Sozlamalar oynasidagi bitta qator ma’lumoti.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SettingsRow<'a> {
+    /// Qator sarlavhasi.
+    pub label: &'a str,
+    /// Qator ostidagi qisqa izoh.
+    pub note: &'a str,
+    /// Qator tugmachasining yoqilgan/o‘chirilgan holati.
+    pub checked: bool,
+}
+
+/// To‘rt bo‘limli sozlamalar oynasini chizish uchun holat (`Umumiy`, `Yoziş`, `Ilovalar`, `Maxfiylik`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SettingsView<'a> {
+    /// Faol bo‘lim indeksi: `0..=3` (`Umumiy`, `Yoziş`, `Ilovalar`, `Maxfiylik`).
+    pub screen: u8,
+    /// Kursor ostidagi element indeksi (`-1` — hech narsa, `0..` — qator, `7..=9` — `Ilovalar` tugmalari, `10..=13` — bo‘limlar).
+    pub hover: i32,
+    /// Klaviatura umumiy holati (yoqilgan/o‘chirilgan).
+    pub power: bool,
+    /// Joriy ilova istisnolar ro‘yxatida ekanligi.
+    pub excluded: bool,
+    /// Tizim ruxsati (masalan, macOS Accessibility) yetishmasligi.
+    pub unavailable: bool,
+    /// Dastur versiya satri.
+    pub version: &'a str,
+    /// Joriy bo‘limda ko‘rsatiladigan qatorlar.
+    pub rows: &'a [SettingsRow<'a>],
+}
+
+/// To‘rt bo‘limli sozlamalar oynasini (`Umumiy`, `Yoziş`, `Ilovalar`, `Maxfiylik`) chizadi.
+pub fn render_settings(view: &SettingsView<'_>, scale: u8) -> Vec<u8> {
+    render(660, 396, scale, |ui| {
+        ui.set_desktop(true);
+        ui.set_screen(2 + i32::from(view.screen.min(3)));
+        ui.set_hover(view.hover);
+        ui.set_unavailable(view.unavailable);
+        ui.set_excluded(view.excluded);
+        ui.set_version(view.version.into());
+        ui.set_shortcut(default_shortcut_label().into());
+        ui.set_tabs(strings(&["Umumiy", "Yoziş", "Ilovalar", "Maxfiylik"]));
+        ui.set_labels(slint::ModelRc::new(slint::VecModel::from(
+            view.rows
+                .iter()
+                .map(|r| slint::SharedString::from(r.label))
+                .collect::<Vec<_>>(),
+        )));
+        ui.set_notes(slint::ModelRc::new(slint::VecModel::from(
+            view.rows
+                .iter()
+                .map(|r| slint::SharedString::from(r.note))
+                .collect::<Vec<_>>(),
+        )));
+        ui.set_flags(slint::ModelRc::new(slint::VecModel::from(
+            std::iter::once(view.power)
+                .chain(view.rows.iter().map(|r| r.checked))
+                .collect::<Vec<_>>(),
+        )));
+    })
+}
+
 /// Bitlar tartibi: quvvat, eski yozuv, takliflar, til modeli.
 pub fn settings_frame(bits: u8, scale: u8, version: &str) -> Vec<u8> {
     render(660, 396, scale, |ui| {
@@ -123,9 +209,7 @@ pub fn settings_frame(bits: u8, scale: u8, version: &str) -> Vec<u8> {
         ui.set_screen(2);
         ui.set_unavailable(bits & 32 != 0);
         ui.set_version(version.into());
-        if cfg!(target_os = "macos") {
-            ui.set_shortcut("⌃ Option Y".into());
-        }
+        ui.set_shortcut(default_shortcut_label().into());
         ui.set_tabs(strings(&["Asosiy", "Yozuv"]));
         let writing = bits & 16 != 0;
         ui.set_screen(if writing { 3 } else { 2 });
@@ -159,11 +243,19 @@ pub fn settings_frame(bits: u8, scale: u8, version: &str) -> Vec<u8> {
 }
 
 /// Takliflar oynasida bir vaqtda beshtagacha so‘z ko‘rsatiladi.
+/// `selected == None` bo‘lganda birinchi qatorda `Tab` belgisi, strelka bilan
+/// tanlanganda esa (`Some(i)`) tanlangan qatorda `Enter` belgisi ko‘rsatiladi.
 pub fn popup_frame(words: &[&str], selected: Option<usize>, scale: u8) -> Vec<u8> {
     let rows = words.len().min(5);
     render(282, 10 + 38 * rows as u32, scale, |ui| {
         ui.set_screen(0);
-        ui.set_selected(selected.filter(|i| *i < rows).map_or(-1, |i| i as i32));
+        let (index, enter) = match selected {
+            Some(i) if i < rows => (i as i32, true),
+            Some(_) => (-1, false),
+            None => (if rows > 0 { 0 } else { -1 }, false),
+        };
+        ui.set_selected(index);
+        ui.set_enter(enter);
         ui.set_words(strings(&words[..rows]));
     })
 }
@@ -214,9 +306,7 @@ pub fn journey_frame(
     render(800, 520, scale, |ui| {
         ui.set_unavailable(flags[2] && cfg!(target_os = "macos"));
         ui.set_desktop(!cfg!(target_os = "windows"));
-        if cfg!(target_os = "macos") {
-            ui.set_shortcut("Ctrl + Option + Y".into());
-        }
+        ui.set_shortcut(default_shortcut_label().into());
         if ui.get_wave_image().size().width == 0 {
             ui.set_wave_image(waves());
         }
@@ -260,24 +350,35 @@ pub fn desktop_journey(page: u8, tick: u32, bits: u8, scale: u8) -> Vec<u8> {
     )
 }
 
+thread_local! {
+    static VIEW: OnceCell<(Rc<MinimalSoftwareWindow>, Suggestions)> = const { OnceCell::new() };
+}
+
+/// Tanishtiruv oynasi yopilganda ~1.5 MB fon tasvirini xotiradan bo‘shatadi.
+pub fn release_intro() {
+    VIEW.with(|cell| {
+        if let Some((_, ui)) = cell.get() {
+            ui.set_wave_image(slint::Image::default());
+        }
+    });
+}
+
 fn render(width: u32, height: u32, scale: u8, configure: impl FnOnce(&Suggestions)) -> Vec<u8> {
-    thread_local! {
-        static VIEW: (Rc<MinimalSoftwareWindow>, Suggestions) = {
+    VIEW.with(|cell| {
+        let (window, ui) = cell.get_or_init(|| {
             let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
-            slint::platform::set_platform(Box::new(Host(window.clone()))).unwrap();
+            let _ = slint::platform::set_platform(Box::new(Host(window.clone())));
             let ui = Suggestions::new().unwrap();
             ui.show().unwrap();
             (window, ui)
-        };
-    }
-    VIEW.with(|(window, ui)| {
+        });
         let scale = u32::from(scale.clamp(1, 4));
         let size = PhysicalSize::new(width * scale, height * scale);
         window.dispatch_event(WindowEvent::ScaleFactorChanged {
             scale_factor: scale as f32,
         });
         window.set_size(size);
-        ui.set_family(Default::default());
+        ui.set_family(default_font_family().into());
         ui.set_hover(-1);
         ui.set_excluded(false);
         configure(ui);
@@ -315,4 +416,220 @@ fn settings_pages() {
     assert_ne!(first, settings_frame(3, 1, "test"));
     assert_ne!(first, settings_frame(17, 1, "test"));
     assert_eq!(settings_frame(15, 2, "test").len(), first.len() * 4);
+}
+
+#[test]
+fn platform_font_shortcut_and_glossary() {
+    if cfg!(target_os = "macos") {
+        assert_ne!(default_font_family(), "Segoe UI");
+        assert!(!default_font_family().is_empty());
+        assert_eq!(default_shortcut_label(), "Ctrl + Option + Y");
+    } else if cfg!(target_os = "windows") {
+        assert_eq!(default_font_family(), "Segoe UI");
+        assert_eq!(default_shortcut_label(), "Ctrl + Alt + Y");
+    } else {
+        assert_ne!(default_font_family(), "Segoe UI");
+        assert!(!default_font_family().is_empty());
+        assert_eq!(default_shortcut_label(), "Ctrl + Alt + Y");
+    }
+    assert_eq!(macos_shortcut_label(), "Ctrl + Option + Y");
+
+    let journey_src = include_str!("journey.slint");
+    assert!(journey_src.contains("Eski yozuv"));
+    assert!(!journey_src.contains("Eski alifbo"));
+}
+
+#[test]
+fn popup_tab_and_enter_badges() {
+    let words = ["özbek", "özbekiston"];
+    let tab_frame = popup_frame(&words, None, 1);
+    let enter_first = popup_frame(&words, Some(0), 1);
+    let enter_second = popup_frame(&words, Some(1), 1);
+
+    assert_eq!(tab_frame.len(), 282 * 86 * 3);
+    assert_eq!(enter_first.len(), tab_frame.len());
+    assert_eq!(enter_second.len(), tab_frame.len());
+
+    // selected: None highlights row 0 with #d5f3e7 and shows the Tab badge.
+    assert!(
+        tab_frame.as_chunks::<3>().0.contains(&[0xd5, 0xf3, 0xe7]),
+        "selected: None must highlight row 0"
+    );
+    // Tab badge vs Enter badge on row 0 must render visibly different frames.
+    assert_ne!(tab_frame, enter_first);
+    assert_ne!(enter_first, enter_second);
+    assert_ne!(tab_frame, enter_second);
+
+    // Empty word list renders cleanly without panic.
+    let empty = popup_frame(&[], None, 1);
+    assert_eq!(empty.len(), 282 * 10 * 3);
+}
+
+#[test]
+fn render_settings_four_tabs_and_states() {
+    let general_rows = [
+        SettingsRow {
+            label: "Klaviatura",
+            note: "Barcha ilovalarda klaviaturani yoqiş",
+            checked: true,
+        },
+        SettingsRow {
+            label: "Eski yozuv",
+            note: "Oʻ va Gʻ bilan yoziş",
+            checked: false,
+        },
+    ];
+    let writing_rows = [
+        SettingsRow {
+            label: "Söz takliflari",
+            note: "Yozayotganda luğatdan söz taklif qiliş",
+            checked: true,
+        },
+        SettingsRow {
+            label: "Til modeli",
+            note: "Söz tanlaşda kontekstni hisobga oliş",
+            checked: true,
+        },
+    ];
+    let app_rows = [SettingsRow {
+        label: "Terminal",
+        note: "com.apple.Terminal",
+        checked: true,
+    }];
+    let privacy_rows = [SettingsRow {
+        label: "Oflayn işlaydi",
+        note: "Heç qanday matn yuborilmaydi",
+        checked: false,
+    }];
+
+    let base = SettingsView {
+        screen: 0,
+        hover: -1,
+        power: true,
+        excluded: false,
+        unavailable: false,
+        version: "0.4.0",
+        rows: &general_rows,
+    };
+
+    let tab0 = render_settings(&base, 1);
+    let tab1 = render_settings(
+        &SettingsView {
+            screen: 1,
+            rows: &writing_rows,
+            ..base
+        },
+        1,
+    );
+    let tab2 = render_settings(
+        &SettingsView {
+            screen: 2,
+            rows: &app_rows,
+            ..base
+        },
+        1,
+    );
+    let tab3 = render_settings(
+        &SettingsView {
+            screen: 3,
+            rows: &privacy_rows,
+            ..base
+        },
+        1,
+    );
+
+    let expected_1x = 660 * 396 * 3;
+    for frame in [&tab0, &tab1, &tab2, &tab3] {
+        assert_eq!(frame.len(), expected_1x);
+    }
+    assert_ne!(tab0, tab1);
+    assert_ne!(tab1, tab2);
+    assert_ne!(tab2, tab3);
+    assert_ne!(tab0, tab3);
+
+    // 2x scaling produces 4x pixel count.
+    for screen in 0..=3 {
+        let hi = render_settings(&SettingsView { screen, ..base }, 2);
+        assert_eq!(hi.len(), expected_1x * 4);
+    }
+
+    // Hover reacts on rows, tabs, and Ilovalar footer buttons (7..=9).
+    assert_ne!(tab0, render_settings(&SettingsView { hover: 0, ..base }, 1));
+    assert_ne!(
+        tab0,
+        render_settings(&SettingsView { hover: 11, ..base }, 1)
+    );
+    assert_ne!(
+        tab2,
+        render_settings(
+            &SettingsView {
+                screen: 2,
+                hover: 7,
+                rows: &app_rows,
+                ..base
+            },
+            1
+        )
+    );
+
+    // Power, excluded, unavailable, and row toggles each change the rendered frame.
+    assert_ne!(
+        tab0,
+        render_settings(
+            &SettingsView {
+                power: false,
+                ..base
+            },
+            1
+        )
+    );
+    assert_ne!(
+        tab0,
+        render_settings(
+            &SettingsView {
+                excluded: true,
+                ..base
+            },
+            1
+        )
+    );
+    assert_ne!(
+        tab0,
+        render_settings(
+            &SettingsView {
+                unavailable: true,
+                ..base
+            },
+            1
+        )
+    );
+
+    let toggled_rows = [
+        SettingsRow {
+            checked: false,
+            ..general_rows[0]
+        },
+        general_rows[1],
+    ];
+    assert_ne!(
+        tab0,
+        render_settings(
+            &SettingsView {
+                rows: &toggled_rows,
+                ..base
+            },
+            1
+        )
+    );
+}
+
+#[test]
+fn release_intro_clears_and_recreates_waves() {
+    // Calling release_intro before any render on a fresh thread must be a safe no-op.
+    release_intro();
+    let before = desktop_journey(0, 2000, 1, 1);
+    release_intro();
+    let after = desktop_journey(0, 2000, 1, 1);
+    assert_eq!(before.len(), 800 * 520 * 3);
+    assert_eq!(before, after);
 }
