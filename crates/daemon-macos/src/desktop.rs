@@ -36,16 +36,35 @@ impl Desktop {
         self.rows.clear();
         self.selected = None;
     }
-    pub fn display(&self) -> String {
+    /// Joriy sahifadagi ko‘rinadigan 5 tagacha taklifni va sahifa ichidagi tanlangan indeksni qaytaradi.
+    pub fn visible_page(&self) -> (&[String], Option<usize>) {
         const PAGE: usize = 5;
-        let start = self.selected.unwrap_or(0) / PAGE * PAGE;
-        self.rows
-            .iter()
+        if self.rows.is_empty() {
+            return (&[], None);
+        }
+        let selected = self.selected.filter(|&i| i < self.rows.len());
+        let start = selected.unwrap_or(0) / PAGE * PAGE;
+        let end = (start + PAGE).min(self.rows.len());
+        (&self.rows[start..end], selected.map(|i| i - start))
+    }
+    /// Ko‘rinib turgan sahifadagi `index` (0..5) taklifni bosib tanlaydi va almashtirish buyrug‘ini qaytaradi.
+    #[allow(dead_code)]
+    pub fn accept_visible(&mut self, index: usize) -> Option<Vec<Output>> {
+        let (page, _) = self.visible_page();
+        let word = page.get(index)?.clone();
+        let delete_before = self.prefix.chars().count();
+        self.reset();
+        Some(vec![Output::Replace {
+            delete_before,
+            text: format!("{word} "),
+        }])
+    }
+    pub fn display(&self) -> String {
+        let (page, selected) = self.visible_page();
+        page.iter()
             .enumerate()
-            .skip(start)
-            .take(PAGE)
             .map(|(i, w)| {
-                if self.selected == Some(i) {
+                if selected == Some(i) {
                     format!("▶ {w}")
                 } else {
                     w.clone()
@@ -270,5 +289,57 @@ mod tests {
             let a = d.key(mode, &KeyEvent::char_down(0, '\''), 39);
             assert_eq!(matches!(a, Action::Execute(_)), mode == 1);
         }
+    }
+    #[test]
+    fn visible_page_tracks_pagination_and_relative_selection() {
+        let mut d = desktop();
+        d.rows = (0..12).map(|i| format!("s{i}")).collect();
+
+        let (page0, sel0) = d.visible_page();
+        assert_eq!(page0, &["s0", "s1", "s2", "s3", "s4"]);
+        assert_eq!(sel0, None);
+
+        // Yuqoriga bosilganda oxirgi elementga (s11, 2-sahifa 1-indeks) o'tadi.
+        d.key(1, &key(126), 126);
+        let (page2, sel2) = d.visible_page();
+        assert_eq!(page2, &["s10", "s11"]);
+        assert_eq!(sel2, Some(1));
+
+        // Bo'sh ro'yxatda bo'sh slice qaytadi.
+        d.dismiss_suggestions();
+        assert_eq!(d.visible_page(), (&[][..], None));
+    }
+    #[test]
+    fn accept_visible_replaces_clicked_row_on_current_page() {
+        let mut d = desktop();
+        d.prefix = "öz".into();
+        d.rows = (0..12).map(|i| format!("s{i}")).collect();
+
+        // 0-sahifada 2-qator ("s2") bosilganda almashtiradi va holatni tozalaydi.
+        assert_eq!(
+            d.accept_visible(2),
+            Some(vec![Output::Replace {
+                delete_before: 2,
+                text: "s2 ".into(),
+            }])
+        );
+        assert!(d.rows.is_empty());
+        assert!(d.prefix.is_empty());
+        assert_eq!(d.selected, None);
+
+        // 2-sahifada ("s10", "s11") bosish va chegaradan tashqari indeksni tekshirish.
+        d.prefix = "ö".into();
+        d.rows = (0..12).map(|i| format!("s{i}")).collect();
+        d.key(1, &key(126), 126); // selected = Some(11), sahifa: ["s10", "s11"]
+        assert_eq!(d.accept_visible(2), None);
+        assert_eq!(d.accept_visible(5), None);
+        assert_eq!(
+            d.accept_visible(0),
+            Some(vec![Output::Replace {
+                delete_before: 1,
+                text: "s10 ".into(),
+            }])
+        );
+        assert!(d.rows.is_empty());
     }
 }
