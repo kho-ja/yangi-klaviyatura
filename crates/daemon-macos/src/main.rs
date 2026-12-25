@@ -8,8 +8,12 @@ use yangi_klaviyatura_daemon_common::completion;
 mod desktop;
 #[cfg(any(target_os = "macos", test))]
 mod events;
+#[cfg(any(target_os = "macos", test))]
+mod geometry;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod keymap;
+#[cfg(any(target_os = "macos", test))]
+mod scope;
 #[cfg(target_os = "macos")]
 mod tap;
 
