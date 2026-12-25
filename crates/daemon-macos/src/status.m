@@ -107,6 +107,7 @@ static uint64_t revision, displayed;
 static NSWindow *welcome, *settings;
 static NSTextField *trial;
 static AXUIElementRef systemAX, previous;
+static NSMutableSet<NSNumber *> *axEnabledPids;
 static uint64_t generation = 1;
 static NSArray<NSString *> *keys;
 static YKMenu *controller;
@@ -340,6 +341,28 @@ void yk_toggle(int index) {
 bool yk_ready(void) { return ready; }
 uint64_t yk_generation(void) { return generation; }
 void yk_invalidate_scope(void) { invalidateScopeCache(NO); }
+
+// Electron/Chromium va Firefox/Zen ilovalari Accessibility daraxtini faqat
+// AXManualAccessibility yoki AXEnhancedUserInterface yoqilganda beradi.
+static void enableWebAppAccessibility(NSRunningApplication *app) {
+    if (!ready || !app) return;
+    pid_t pid = app.processIdentifier;
+    if (pid <= 0 || [app.bundleIdentifier isEqual:NSBundle.mainBundle.bundleIdentifier]) return;
+    NSNumber *key = @(pid);
+    if ([axEnabledPids containsObject:key]) return;
+    [axEnabledPids addObject:key];
+    AXUIElementRef axApp = AXUIElementCreateApplication(pid);
+    if (!axApp) return;
+    AXUIElementSetMessagingTimeout(axApp, 0.04);
+    AXError err = AXUIElementSetAttributeValue(axApp, CFSTR("AXManualAccessibility"), kCFBooleanTrue);
+    if (err == kAXErrorAttributeUnsupported) {
+        Boolean settable = false;
+        if (AXUIElementIsAttributeSettable(axApp, CFSTR("AXEnhancedUserInterface"), &settable) == kAXErrorSuccess && settable) {
+            AXUIElementSetAttributeValue(axApp, CFSTR("AXEnhancedUserInterface"), kCFBooleanTrue);
+        }
+    }
+    CFRelease(axApp);
+}
 
 static BOOL queryEditableForRole(AXUIElementRef focus, NSString *roleStr) {
     if (!roleStr || !yk_role_needs_editable_check(roleStr.UTF8String)) {
@@ -1083,6 +1106,7 @@ void yk_run(void *ctx, bool (*start)(void *)) {
         keys = @[@"power", @"old", @"suggest", @"model"];
         systemAX = AXUIElementCreateSystemWide();
         AXUIElementSetMessagingTimeout(systemAX, 0.04);
+        axEnabledPids = [NSMutableSet new];
         controller = [YKMenu new];
         NSApp.delegate = controller;
         item = [NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
@@ -1127,9 +1151,17 @@ void yk_run(void *ctx, bool (*start)(void *)) {
             }
         }];
         [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceDidActivateApplicationNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+            NSRunningApplication *activated = note.userInfo[NSWorkspaceApplicationKey] ?: NSWorkspace.sharedWorkspace.frontmostApplication;
+            enableWebAppAccessibility(activated);
             invalidateScopeCache(YES);
             hidePopup();
             refresh();
+        }];
+        [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceDidTerminateApplicationNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+            NSRunningApplication *terminated = note.userInfo[NSWorkspaceApplicationKey];
+            if (terminated && terminated.processIdentifier > 0) {
+                [axEnabledPids removeObject:@(terminated.processIdentifier)];
+            }
         }];
         [NSTimer scheduledTimerWithTimeInterval:0.2 repeats:YES block:^(NSTimer *timer) {
             if (!panel.visible) return;
@@ -1148,6 +1180,9 @@ void yk_run(void *ctx, bool (*start)(void *)) {
             trusted = allowed;
             ready = active;
             NSLog(@"Yangi AX=%d tap=%d", trusted, ready);
+            if (ready) {
+                enableWebAppAccessibility(NSWorkspace.sharedWorkspace.frontmostApplication);
+            }
             invalidateScopeCache(YES);
             refresh();
         };
