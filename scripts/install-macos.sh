@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+if [ -d "$HOME/.cargo/bin" ]; then
+    export PATH="$HOME/.cargo/bin:$PATH"
+fi
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
@@ -181,7 +185,7 @@ echo "Selftest passed: model loaded and conversion verified."
 
 # 6. Single LaunchAgent hygiene (preserve existing NSUserDefaults / settings.txt, never reset TCC)
 if [ -f "$SYSTEM_PLIST" ]; then
-    echo "Warning: system-wide LaunchAgent exists at $SYSTEM_PLIST; remove it with 'sudo launchctl bootout gui/$UID_NUM $SYSTEM_PLIST && sudo rm -f $SYSTEM_PLIST' to avoid duplicate instances." >&2
+    echo "Warning: system-wide LaunchAgent exists at $SYSTEM_PLIST; remove it with 'sudo launchctl bootout gui/$UID_NUM $SYSTEM_PLIST 2>/dev/null || true; sudo rm -f $SYSTEM_PLIST' to avoid duplicate instances." >&2
 fi
 
 if [ "${YANGI_SKIP_LAUNCHCTL:-0}" != "1" ]; then
