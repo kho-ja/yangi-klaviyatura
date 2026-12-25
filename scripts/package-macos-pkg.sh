@@ -7,6 +7,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 BIN="$REPO_ROOT/target/release/yangi-klaviyatura-macos"
 DATA_DIR="$REPO_ROOT/target/release/data"
+ICON_SRC="$REPO_ROOT/crates/daemon-macos/assets/YangiKlaviyatura.icns"
 OUT_DIR="$REPO_ROOT/release"
 
 if [ ! -f "$BIN" ]; then
@@ -15,6 +16,10 @@ if [ ! -f "$BIN" ]; then
 fi
 if [ ! -f "$DATA_DIR/model.bin" ]; then
     echo "Missing model.bin in: $DATA_DIR" >&2
+    exit 1
+fi
+if [ ! -f "$ICON_SRC" ]; then
+    echo "Missing app icon: $ICON_SRC" >&2
     exit 1
 fi
 
@@ -29,6 +34,8 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/data" "$PAYLOAD/Library/
 
 cp "$BIN" "$APP/Contents/MacOS/yangi-klaviyatura-macos"
 chmod +x "$APP/Contents/MacOS/yangi-klaviyatura-macos"
+cp "$ICON_SRC" "$APP/Contents/Resources/YangiKlaviyatura.icns"
+
 DEST="$APP/Contents/Resources/data"
 cd "$REPO_ROOT"
 for name in lexicon.bin english_reject.txt uz_UZ.aff; do
@@ -36,11 +43,6 @@ for name in lexicon.bin english_reject.txt uz_UZ.aff; do
 done
 cargo run --locked --release -p yangi-klaviyatura-engine --bin build_mapped -- "$DATA_DIR/model.bin" "$DEST/model.ykmm"
 cargo run --locked --release -p yangi-klaviyatura-engine --bin build_suggestions -- "$DEST"
-result="$("$APP/Contents/MacOS/yangi-klaviyatura-macos" --selftest "G'isht o'zbekcha ")"
-[[ "$result" == *"model: yuklangan"* && "$result" == *"Ğişt özbekça"* ]] || {
-    echo "Desktop selftest failed: $result" >&2
-    exit 1
-}
 
 cat > "$APP/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -59,6 +61,8 @@ cat > "$APP/Contents/Info.plist" <<EOF
     <string>Yangi O'zbek Klaviaturasi</string>
     <key>CFBundleDisplayName</key>
     <string>Yangi O'zbek Klaviaturasi</string>
+    <key>CFBundleIconFile</key>
+    <string>YangiKlaviyatura</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
@@ -70,6 +74,22 @@ cat > "$APP/Contents/Info.plist" <<EOF
 </dict>
 </plist>
 EOF
+
+if [ -n "${YANGI_CODESIGN_IDENTITY:-}" ]; then
+    echo "Signing app bundle with identity: $YANGI_CODESIGN_IDENTITY"
+    if ! codesign --force --deep --options runtime --identifier uz.yangi-klaviyatura --sign "$YANGI_CODESIGN_IDENTITY" "$APP" 2>/dev/null; then
+        codesign --force --deep --identifier uz.yangi-klaviyatura --sign "$YANGI_CODESIGN_IDENTITY" "$APP"
+    fi
+else
+    codesign --force --deep --identifier uz.yangi-klaviyatura --sign - "$APP"
+fi
+codesign --verify --deep --strict "$APP"
+
+result="$("$APP/Contents/MacOS/yangi-klaviyatura-macos" --selftest "G'isht o'zbekcha ")"
+[[ "$result" == *"model: yuklangan"* && "$result" == *"Ğişt özbekça"* ]] || {
+    echo "Desktop selftest failed: $result" >&2
+    exit 1
+}
 
 cat > "$PAYLOAD/Library/LaunchAgents/uz.yangi-klaviyatura.plist" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -101,13 +121,15 @@ set -euo pipefail
 CONSOLE_USER="$(stat -f%Su /dev/console || true)"
 if [ -n "$CONSOLE_USER" ] && [ "$CONSOLE_USER" != "root" ]; then
     UID_NUM="$(id -u "$CONSOLE_USER")"
-    # Remove any old per-user plist from earlier script installs so there is no duplicate instance.
+    # Remove any old per-user plists from earlier script installs so there is no duplicate instance.
     USER_HOME="$(dscl . -read "/Users/$CONSOLE_USER" NFSHomeDirectory | awk '{print $2}')"
-    OLD_PLIST="$USER_HOME/Library/LaunchAgents/uz.yangi-klaviyatura.plist"
-    if [ -f "$OLD_PLIST" ]; then
-        launchctl bootout "gui/$UID_NUM" "$OLD_PLIST" 2>/dev/null || true
-        rm -f "$OLD_PLIST"
-    fi
+    for plist_name in uz.yangi-klaviyatura.plist uz.yangi-klaviyatura.user.plist; do
+        OLD_PLIST="$USER_HOME/Library/LaunchAgents/$plist_name"
+        if [ -f "$OLD_PLIST" ]; then
+            launchctl bootout "gui/$UID_NUM" "$OLD_PLIST" 2>/dev/null || true
+            rm -f "$OLD_PLIST"
+        fi
+    done
     launchctl bootout "gui/$UID_NUM" /Library/LaunchAgents/uz.yangi-klaviyatura.plist 2>/dev/null || true
     launchctl bootstrap "gui/$UID_NUM" /Library/LaunchAgents/uz.yangi-klaviyatura.plist 2>/dev/null || true
 fi
