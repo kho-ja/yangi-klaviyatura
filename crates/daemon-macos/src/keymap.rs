@@ -53,6 +53,27 @@ pub fn cg_keycode_to_vk(keycode: u16) -> u32 {
     }
 }
 
+/// `Ctrl+Option+Y` (quvvat) yoki `Ctrl+Option+L` (eski yozuv) yorlig‘ini aniqlaydi.
+///
+/// Fizik ANSI kodlari (`0x10`/`0x25`) bilan birga Dvorak/Colemak kabi boshqa tartiblar
+/// uchun Unicode harfini (`y`/`Y`, `l`/`L`) ham qabul qiladi.
+/// Qaytariladigan indeks: `Some(0)` — yoqish/o‘chirish, `Some(1)` — eski yozuv.
+pub fn shortcut_toggle_index(keycode: u16, ch: Option<char>) -> Option<i32> {
+    if let Some(c) = ch {
+        if c.eq_ignore_ascii_case(&'y') {
+            return Some(0);
+        }
+        if c.eq_ignore_ascii_case(&'l') {
+            return Some(1);
+        }
+    }
+    match keycode {
+        0x10 => Some(0),
+        0x25 => Some(1),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -67,5 +88,20 @@ mod tests {
         // Shift+X / Shift+V zaxira tugmalari uchun
         assert_eq!(cg_keycode_to_vk(0x07), 0x58); // X
         assert_eq!(cg_keycode_to_vk(0x09), 0x56); // V
+    }
+
+    #[test]
+    fn shortcut_toggle_accepts_ansi_and_non_ansi_layouts() {
+        // Fizik ANSI kodlari (masalan, Ctrl+Option Unicode harf qaytarmaganda)
+        assert_eq!(shortcut_toggle_index(0x10, None), Some(0));
+        assert_eq!(shortcut_toggle_index(0x25, None), Some(1));
+        // Dvorak/Colemak tartibida boshqa fizik kodda kelgan Unicode 'y'/'l'
+        assert_eq!(shortcut_toggle_index(0x11, Some('y')), Some(0));
+        assert_eq!(shortcut_toggle_index(0x11, Some('Y')), Some(0));
+        assert_eq!(shortcut_toggle_index(0x20, Some('l')), Some(1));
+        assert_eq!(shortcut_toggle_index(0x20, Some('L')), Some(1));
+        // Boshqa tugmalar rad etiladi
+        assert_eq!(shortcut_toggle_index(0x00, Some('a')), None);
+        assert_eq!(shortcut_toggle_index(0x00, None), None);
     }
 }

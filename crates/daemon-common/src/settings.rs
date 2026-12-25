@@ -149,6 +149,82 @@ fn letter_vk(key: &str) -> Option<u32> {
     Some(vk::A + (c as u32 - 'A' as u32))
 }
 
+fn vk_letter(code: u32) -> Option<char> {
+    let offset = code.checked_sub(vk::A)?;
+    if offset < 26 {
+        Some((b'A' + offset as u8) as char)
+    } else {
+        None
+    }
+}
+
+/// Faol Shift-qoidalarini sozlamalar oynasida ko‘rsatish uchun qisqa matnga aylantiradi.
+pub fn format_fallback_keys(keys: &[FallbackKey]) -> String {
+    let formatted: Vec<String> = keys
+        .iter()
+        .filter_map(|entry| {
+            let letter = vk_letter(entry.vk)?;
+            Some(format!("Shift+{letter} → {}", entry.output))
+        })
+        .collect();
+    if formatted.is_empty() {
+        "Sozlanmagan (settings.txt)".to_owned()
+    } else {
+        formatted.join(", ")
+    }
+}
+
+/// `settings.txt` matnida `auto_capitalize` qiymatini izoh va boshqa qatorlarni saqlagan holda yangilaydi.
+pub fn set_auto_capitalize_in_text(text: &str, enabled: bool) -> String {
+    let target = if enabled {
+        "auto_capitalize=true"
+    } else {
+        "auto_capitalize=false"
+    };
+    let mut found = false;
+    let mut out = String::with_capacity(text.len() + 32);
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if let Some((key, _)) = trimmed.split_once('=') {
+            if key.trim() == "auto_capitalize" {
+                if !found {
+                    out.push_str(target);
+                    out.push('\n');
+                    found = true;
+                }
+                continue;
+            }
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    if !found {
+        out.push_str(target);
+        out.push('\n');
+    }
+    out
+}
+
+/// `auto_capitalize` sozlamasini `settings.txt` fayliga atomik tarzda saqlaydi.
+pub fn persist_auto_capitalize(path: &std::path::Path, enabled: bool) -> std::io::Result<()> {
+    use std::io::Write;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let existing = match std::fs::read_to_string(path) {
+        Ok(s) => s,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(err) => return Err(err),
+    };
+    let updated = set_auto_capitalize_in_text(&existing, enabled);
+    let tmp = path.with_extension(format!("txt.tmp.{}", std::process::id()));
+    let mut file = std::fs::File::create(&tmp)?;
+    file.write_all(updated.as_bytes())?;
+    file.sync_all()?;
+    drop(file);
+    std::fs::rename(&tmp, path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -189,5 +265,38 @@ mod tests {
         );
         assert!(!auto);
         assert_eq!(warnings.len(), 4);
+    }
+
+    #[test]
+    fn formats_fallback_keys_for_ui() {
+        let (keys, _, _) = parse("Shift+X=ş\nShift+V=ç\n");
+        assert_eq!(format_fallback_keys(&keys), "Shift+X → ş, Shift+V → ç");
+        assert_eq!(format_fallback_keys(&[]), "Sozlanmagan (settings.txt)");
+    }
+
+    #[test]
+    fn persist_auto_capitalize_preserves_comments_and_fallback_keys() {
+        let path =
+            std::env::temp_dir().join(format!("yk-common-settings-{}.txt", std::process::id()));
+        let initial = "# Izoh\nauto_capitalize=false\nShift+X=ş\nShift+V=ç\n";
+        std::fs::write(&path, initial).unwrap();
+
+        persist_auto_capitalize(&path, true).unwrap();
+        let after_true = std::fs::read_to_string(&path).unwrap();
+        assert!(after_true.contains("# Izoh"));
+        assert!(after_true.contains("Shift+X=ş"));
+        let (keys, auto, warnings) = parse(&after_true);
+        assert!(warnings.is_empty());
+        assert!(auto);
+        assert_eq!(keys.len(), 2);
+
+        persist_auto_capitalize(&path, false).unwrap();
+        let after_false = std::fs::read_to_string(&path).unwrap();
+        let (keys, auto, warnings) = parse(&after_false);
+        assert!(warnings.is_empty());
+        assert!(!auto);
+        assert_eq!(keys.len(), 2);
+
+        std::fs::remove_file(path).unwrap();
     }
 }

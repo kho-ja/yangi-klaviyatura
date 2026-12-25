@@ -23,13 +23,29 @@ pub struct TargetInfo<'a> {
     pub role: Option<&'a str>,
     /// Accessibility quyi roli (`kAXSubroleAttribute`), masalan `AXSecureTextField`.
     pub subrole: Option<&'a str>,
+    /// `kAXSubroleAttribute` o‘qishda kutilmagan AX xatosi (masalan, timeout) yuz berganini bildiradi.
+    /// Xavfsizlik uchun bunday nishon parol maydoni bo‘lishi mumkinligi sababli rad etiladi.
+    pub subrole_unreadable: bool,
     /// Element tahrirlanishi mumkinligini bildiradi (veb/Electron uchun `AXValue` yoki `AXSelectedTextRange`).
     pub editable: bool,
 }
 
+/// Veb va Electron konteyner rollari uchun qo‘shimcha tahrirlanish tekshiruvi zarurligini qaytaradi.
+pub fn role_needs_editable_check(role: &str) -> bool {
+    matches!(
+        role,
+        "AXWebArea" | "AXGroup" | "AXStaticText" | "AXCell" | "AXScrollArea"
+    )
+}
+
 /// Berilgan Accessibility nishoni avtomatik konvertatsiya va takliflar uchun yaroqli ekanini qaytaradi.
 pub fn is_eligible(target: &TargetInfo<'_>) -> bool {
-    if !target.power_enabled || target.secure_input || target.excluded_app || target.marked_text {
+    if !target.power_enabled
+        || target.secure_input
+        || target.excluded_app
+        || target.marked_text
+        || target.subrole_unreadable
+    {
         return false;
     }
     if target.subrole == Some("AXSecureTextField") {
@@ -40,11 +56,40 @@ pub fn is_eligible(target: &TargetInfo<'_>) -> bool {
     }
     match target.role {
         Some("AXTextField" | "AXTextArea" | "AXComboBox") => true,
-        Some("AXWebArea" | "AXGroup" | "AXStaticText" | "AXCell" | "AXScrollArea") => {
-            target.editable
-        }
+        Some(role) if role_needs_editable_check(role) => target.editable,
         _ => false,
     }
+}
+
+/// Objective-C qatlamidan fokuslangan AX nishoni bayroqlarini uzatish uchun C-ABI tuzilmasi.
+#[cfg(target_os = "macos")]
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RawTargetFlags {
+    pub secure_input: bool,
+    pub is_self_app: bool,
+    pub is_trial_field: bool,
+    pub excluded_app: bool,
+    pub power_enabled: bool,
+    pub marked_text: bool,
+    pub editable: bool,
+    pub subrole_unreadable: bool,
+}
+
+/// Objective-C qatlami uchun berilgan AX roli tahrirlanish tekshiruvini talab qilishini aniqlaydi.
+///
+/// # Safety
+/// `role` null bo‘lishi mumkin; null bo‘lmasa, NUL bilan tugaydigan yaroqli C satri bo‘lishi shart.
+#[cfg(target_os = "macos")]
+#[no_mangle]
+pub unsafe extern "C" fn yk_role_needs_editable_check(role: *const std::ffi::c_char) -> bool {
+    if role.is_null() {
+        return false;
+    }
+    // SAFETY: Chaqiruvchi null bo‘lmagan `role` NUL bilan tugaydigan yaroqli C satri ekanini kafolatlaydi.
+    unsafe { std::ffi::CStr::from_ptr(role) }
+        .to_str()
+        .is_ok_and(role_needs_editable_check)
 }
 
 /// Objective-C qatlamidan fokuslangan AX nishonining konvertatsiyaga yaroqliligini tekshiradi.
@@ -55,15 +100,9 @@ pub fn is_eligible(target: &TargetInfo<'_>) -> bool {
 #[cfg(target_os = "macos")]
 #[no_mangle]
 pub unsafe extern "C" fn yk_target_eligible(
-    secure_input: bool,
-    is_self_app: bool,
-    is_trial_field: bool,
-    excluded_app: bool,
-    power_enabled: bool,
-    marked_text: bool,
+    flags: RawTargetFlags,
     role: *const std::ffi::c_char,
     subrole: *const std::ffi::c_char,
-    editable: bool,
 ) -> bool {
     // SAFETY: Chaqiruvchi null bo‘lmagan `role` NUL bilan tugaydigan yaroqli C satri ekanini kafolatlaydi.
     let role = if role.is_null() {
@@ -78,15 +117,16 @@ pub unsafe extern "C" fn yk_target_eligible(
         unsafe { std::ffi::CStr::from_ptr(subrole) }.to_str().ok()
     };
     is_eligible(&TargetInfo {
-        secure_input,
-        is_self_app,
-        is_trial_field,
-        excluded_app,
-        power_enabled,
-        marked_text,
+        secure_input: flags.secure_input,
+        is_self_app: flags.is_self_app,
+        is_trial_field: flags.is_trial_field,
+        excluded_app: flags.excluded_app,
+        power_enabled: flags.power_enabled,
+        marked_text: flags.marked_text,
         role,
         subrole,
-        editable,
+        subrole_unreadable: flags.subrole_unreadable,
+        editable: flags.editable,
     })
 }
 
@@ -104,6 +144,7 @@ mod tests {
             marked_text: false,
             role: Some("AXTextField"),
             subrole: None,
+            subrole_unreadable: false,
             editable: false,
         }
     }
@@ -238,34 +279,73 @@ mod tests {
         }
     }
 
+    #[test]
+    fn subrole_unreadable_fails_closed() {
+        for role in ["AXTextField", "AXTextArea", "AXComboBox", "AXWebArea"] {
+            let t = TargetInfo {
+                role: Some(role),
+                subrole: None,
+                subrole_unreadable: true,
+                editable: true,
+                ..base_target()
+            };
+            assert!(
+                !is_eligible(&t),
+                "o‘qib bo‘lmagan subrole bilan {role} rad etilishi kerak"
+            );
+        }
+    }
+
+    #[test]
+    fn role_needs_editable_check_matches_web_and_electron_roles() {
+        for role in [
+            "AXWebArea",
+            "AXGroup",
+            "AXStaticText",
+            "AXCell",
+            "AXScrollArea",
+        ] {
+            assert!(role_needs_editable_check(role));
+        }
+        for role in ["AXTextField", "AXTextArea", "AXComboBox", "AXButton", ""] {
+            assert!(!role_needs_editable_check(role));
+        }
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn c_abi_delegates_to_is_eligible() {
         let role = std::ffi::CString::new("AXWebArea").unwrap();
+        let text_field = std::ffi::CString::new("AXTextField").unwrap();
         let secure = std::ffi::CString::new("AXSecureTextField").unwrap();
-        // SAFETY: `role` va `secure` NUL bilan tugaydigan yaroqli C satrlari.
+        let base_flags = RawTargetFlags {
+            power_enabled: true,
+            editable: true,
+            ..RawTargetFlags::default()
+        };
+        // SAFETY: `role`, `text_field` va `secure` NUL bilan tugaydigan yaroqli C satrlari.
         unsafe {
+            assert!(yk_role_needs_editable_check(role.as_ptr()));
+            assert!(!yk_role_needs_editable_check(text_field.as_ptr()));
+            assert!(!yk_role_needs_editable_check(std::ptr::null()));
+
             assert!(yk_target_eligible(
-                false,
-                false,
-                false,
-                false,
-                true,
-                false,
+                base_flags,
                 role.as_ptr(),
                 std::ptr::null(),
-                true,
             ));
             assert!(!yk_target_eligible(
-                false,
-                false,
-                false,
-                false,
-                true,
-                false,
+                base_flags,
                 role.as_ptr(),
                 secure.as_ptr(),
-                true,
+            ));
+            assert!(!yk_target_eligible(
+                RawTargetFlags {
+                    subrole_unreadable: true,
+                    ..base_flags
+                },
+                text_field.as_ptr(),
+                std::ptr::null(),
             ));
         }
     }

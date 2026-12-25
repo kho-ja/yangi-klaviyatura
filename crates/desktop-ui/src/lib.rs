@@ -54,12 +54,13 @@ export component Suggestions inherits Window {
         if !menu:Text{x:24px;y:359px;text:"Desktop   ·   "+root.version;font-size:12px;color:#637b75;}
         Rectangle {x:parent.left + 16px;y:70px;width:parent.width - parent.left - 32px;height:1px;background:#dce5e1;}
         for label[i] in root.labels: Rectangle {
-            x:parent.left+8px;y:76px+i*(parent.menu ? 45px : 72px);
-            width:parent.width - parent.left - 16px;height:parent.menu ? 44px : 70px;
+            property<bool> compact: !parent.menu && root.labels.length > 3;
+            x:parent.left+8px;y:76px+i*(parent.menu ? 45px : compact ? 60px : 72px);
+            width:parent.width - parent.left - 16px;height:parent.menu ? 44px : compact ? 58px : 70px;
             background:root.hover==i ? #eff6f3 : transparent;border-radius:9px;
-            Text {x:14px;y:root.screen==1 ? 11px : 12px;width:parent.width - 80px;overflow:elide;text:label;color:root.screen==1 && i==3 ? #9c3d38 : #172e2a;font-size:15px;font-weight:root.screen==1 ? 400 : 600;}
-            if root.screen>1:Text{x:14px;y:36px;text:root.notes[i];font-size:13px;color:#596b69;}
-            if root.screen<=4 && root.notes[i]!="" && label!="Oçiq ilova topilmadi":Rectangle{
+            Text {x:14px;y:root.screen==1 ? 11px : compact ? 8px : 12px;width:parent.width - 80px;overflow:elide;text:label;color:root.screen==1 && i==3 ? #9c3d38 : #172e2a;font-size:15px;font-weight:root.screen==1 ? 400 : 600;}
+            if root.screen>1:Text{x:14px;y:compact ? 31px : 36px;width:parent.width - 80px;overflow:elide;text:root.notes[i];font-size:13px;color:#596b69;}
+            if root.screen<=4 && root.notes[i]!="" && label!="Oçiq ilova topilmadi" && label!="Zaxira tugmalar":Rectangle{
                 x:parent.width - 57px;y:(parent.height - 22px)/2;width:42px;height:22px;border-radius:11px;
                 background:root.flags[i+1] ? #086756 : #859793;
                 Rectangle{x:root.flags[i+1] ? 23px : 3px;y:3px;width:16px;height:16px;border-radius:8px;background:white;}
@@ -621,6 +622,61 @@ fn render_settings_four_tabs_and_states() {
             1
         )
     );
+}
+
+#[test]
+fn four_row_settings_does_not_overlap_footer() {
+    let rows = [
+        SettingsRow {
+            label: "Klaviatura",
+            note: "Barcha ilovalarda klaviaturani yoqiş",
+            checked: true,
+        },
+        SettingsRow {
+            label: "Eski yozuv",
+            note: "Oʻ va Gʻ bilan yoziş",
+            checked: false,
+        },
+        SettingsRow {
+            label: "macOS bilan işga tuşiriş",
+            note: "Hisobga kirganingizda avtomatik yoqiladi",
+            checked: false,
+        },
+        SettingsRow {
+            label: "Birinçi söz…  ›",
+            note: "",
+            checked: false,
+        },
+    ];
+    let frame = render_settings(
+        &SettingsView {
+            screen: 0,
+            hover: 3,
+            power: true,
+            excluded: false,
+            unavailable: false,
+            version: "0.4.0",
+            rows: &rows,
+        },
+        1,
+    );
+    let pixel = |x: usize, y: usize| -> [u8; 3] {
+        let i = (y * 660 + x) * 3;
+        [frame[i], frame[i + 1], frame[i + 2]]
+    };
+
+    // 4-qator hover foni (#eff6f3) footer (y=326) dan yuqorida joylashishi kerak.
+    assert_eq!(pixel(500, 280), [0xef, 0xf6, 0xf3]);
+    // 4-qator va footer orasidagi bo‘shliq (y=316..325) oq (#ffffff) bo‘lishi kerak.
+    for y in 316..325 {
+        assert_eq!(
+            pixel(500, y),
+            [0xff, 0xff, 0xff],
+            "4-qator y={y} da footer bilan to‘qnashmasligi kerak"
+        );
+    }
+    // Footer foni (#f3f8f6) 4-qator bilan yopilmasligi kerak.
+    assert_eq!(pixel(500, 340), [0xf3, 0xf8, 0xf6]);
 }
 
 #[test]

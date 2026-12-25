@@ -23,17 +23,23 @@ typedef struct {
     bool checked;
 } YKSettingsRow;
 
+typedef struct {
+    bool secure_input;
+    bool is_self_app;
+    bool is_trial_field;
+    bool excluded_app;
+    bool power_enabled;
+    bool marked_text;
+    bool editable;
+    bool subrole_unreadable;
+} YKTargetFlags;
+
 extern void yk_icon(size_t index, void (*install)(const uint8_t *, size_t));
+extern bool yk_role_needs_editable_check(const char *role);
 extern bool yk_target_eligible(
-    bool secure_input,
-    bool is_self_app,
-    bool is_trial_field,
-    bool excluded_app,
-    bool power_enabled,
-    bool marked_text,
+    YKTargetFlags flags,
     const char *role,
-    const char *subrole,
-    bool editable
+    const char *subrole
 );
 extern YKScreenRect yk_ax_caret_to_appkit(
     double ax_x,
@@ -82,6 +88,7 @@ extern void yk_release_intro(void);
 extern void yk_accept_suggestion(int32_t index);
 extern bool yk_get_auto_capitalize(void);
 extern void yk_set_auto_capitalize(bool enabled);
+extern size_t yk_fallback_keys_summary(char *out, size_t len);
 
 @class YKPopupView;
 @class YKSettings;
@@ -159,25 +166,66 @@ static NSBitmapImageRep *reuseRGBRep(NSBitmapImageRep * __strong *slot, NSIntege
     return rep;
 }
 
-static NSString *launchAgentPlistPath(void) {
+static BOOL isSystemBundleInstall(void) {
+    NSString *bundlePath = NSBundle.mainBundle.bundlePath;
+    return [bundlePath hasPrefix:@"/Applications/"];
+}
+
+static NSString *systemLaunchAgentPlistPath(void) {
+    return @"/Library/LaunchAgents/uz.yangi-klaviyatura.plist";
+}
+
+static NSString *userLaunchAgentPlistPath(void) {
     return [NSHomeDirectory() stringByAppendingPathComponent:
         @"Library/LaunchAgents/uz.yangi-klaviyatura.user.plist"];
 }
 
 static BOOL launchAgentEnabled(void) {
-    NSDictionary *dict = [NSDictionary dictionaryWithContentsOfFile:launchAgentPlistPath()];
+    NSString *path = isSystemBundleInstall() ? systemLaunchAgentPlistPath() : userLaunchAgentPlistPath();
+    NSDictionary *dict = [NSDictionary dictionaryWithContentsOfFile:path];
     if (!dict) return NO;
     id val = dict[@"RunAtLoad"];
     return [val respondsToSelector:@selector(boolValue)] ? [val boolValue] : NO;
 }
 
 static void setLaunchAgentEnabled(BOOL enabled) {
-    NSString *path = launchAgentPlistPath();
+    if (isSystemBundleInstall()) {
+        NSString *sysPath = systemLaunchAgentPlistPath();
+        if (![NSFileManager.defaultManager isWritableFileAtPath:sysPath]) {
+            NSLog(@"Yangi: /Applications o'rnatmasi uchun tizim LaunchAgent (%@) faqat administrator huquqi bilan o'zgartiriladi; takroriy user plist yaratilmadi.", sysPath);
+            return;
+        }
+        NSMutableDictionary *sysDict = [[NSDictionary dictionaryWithContentsOfFile:sysPath] mutableCopy];
+        if (!sysDict) {
+            NSLog(@"Yangi: tizim LaunchAgent fayli o'qilmadi: %@", sysPath);
+            return;
+        }
+        sysDict[@"RunAtLoad"] = @(enabled);
+        NSError *err = nil;
+        NSData *xml = [NSPropertyListSerialization dataWithPropertyList:sysDict
+                                                                 format:NSPropertyListXMLFormat_v1_0
+                                                                options:0
+                                                                  error:&err];
+        if (!xml) {
+            NSLog(@"Yangi: tizim LaunchAgent serializatsiya xatosi: %@", err);
+            return;
+        }
+        if (![xml writeToFile:sysPath options:NSDataWritingAtomic error:&err]) {
+            NSLog(@"Yangi: tizim LaunchAgent yozilmadi (%@): %@", sysPath, err);
+        }
+        return;
+    }
+
+    NSString *path = userLaunchAgentPlistPath();
     NSString *dir = [path stringByDeletingLastPathComponent];
-    [NSFileManager.defaultManager createDirectoryAtPath:dir
-                            withIntermediateDirectories:YES
-                                             attributes:nil
-                                                  error:nil];
+    NSError *err = nil;
+    if (![NSFileManager.defaultManager createDirectoryAtPath:dir
+                                 withIntermediateDirectories:YES
+                                                  attributes:nil
+                                                       error:&err]) {
+        NSLog(@"Yangi: LaunchAgents katalogi yaratilmadi (%@): %@", dir, err);
+        return;
+    }
     NSMutableDictionary *dict = [[NSDictionary dictionaryWithContentsOfFile:path] mutableCopy];
     if (!dict) {
         if (!enabled) return;
@@ -185,10 +233,12 @@ static void setLaunchAgentEnabled(BOOL enabled) {
             ?: [NSHomeDirectory() stringByAppendingPathComponent:
                 @"Applications/Yangi O'zbek Klaviaturasi.app/Contents/MacOS/yangi-klaviyatura-macos"];
         NSString *logDir = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Logs/YangiKlaviyatura"];
-        [NSFileManager.defaultManager createDirectoryAtPath:logDir
-                                withIntermediateDirectories:YES
-                                                 attributes:nil
-                                                      error:nil];
+        if (![NSFileManager.defaultManager createDirectoryAtPath:logDir
+                                     withIntermediateDirectories:YES
+                                                      attributes:nil
+                                                           error:&err]) {
+            NSLog(@"Yangi: log katalogi yaratilmadi (%@): %@", logDir, err);
+        }
         dict = [@{
             @"Label": @"uz.yangi-klaviyatura.user",
             @"ProgramArguments": @[exe],
@@ -203,9 +253,13 @@ static void setLaunchAgentEnabled(BOOL enabled) {
     NSData *xml = [NSPropertyListSerialization dataWithPropertyList:dict
                                                              format:NSPropertyListXMLFormat_v1_0
                                                             options:0
-                                                              error:nil];
-    if (xml) {
-        [xml writeToFile:path atomically:YES];
+                                                              error:&err];
+    if (!xml) {
+        NSLog(@"Yangi: LaunchAgent plist yaratilmadi: %@", err);
+        return;
+    }
+    if (![xml writeToFile:path options:NSDataWritingAtomic error:&err]) {
+        NSLog(@"Yangi: LaunchAgent yozilmadi (%@): %@", path, err);
     }
 }
 
@@ -288,12 +342,7 @@ uint64_t yk_generation(void) { return generation; }
 void yk_invalidate_scope(void) { invalidateScopeCache(NO); }
 
 static BOOL queryEditableForRole(AXUIElementRef focus, NSString *roleStr) {
-    if (!roleStr) return NO;
-    if (!([roleStr isEqualToString:@"AXWebArea"] ||
-          [roleStr isEqualToString:@"AXGroup"] ||
-          [roleStr isEqualToString:@"AXStaticText"] ||
-          [roleStr isEqualToString:@"AXCell"] ||
-          [roleStr isEqualToString:@"AXScrollArea"])) {
+    if (!roleStr || !yk_role_needs_editable_check(roleStr.UTF8String)) {
         return NO;
     }
     Boolean settable = false;
@@ -333,7 +382,17 @@ uint64_t yk_scope(void) {
     BOOL isTrial = (welcome.keyWindow && trial.currentEditor != nil);
 
     if (isSelf) {
-        bool ok = yk_target_eligible(secure, true, isTrial, excl, power, false, NULL, NULL, false);
+        YKTargetFlags selfFlags = {
+            .secure_input = secure ? true : false,
+            .is_self_app = true,
+            .is_trial_field = isTrial ? true : false,
+            .excluded_app = excl ? true : false,
+            .power_enabled = power ? true : false,
+            .marked_text = false,
+            .editable = false,
+            .subrole_unreadable = false,
+        };
+        bool ok = yk_target_eligible(selfFlags, NULL, NULL);
         return ok ? scopeBits(generation) : 0;
     }
     if (secure || excl || !power) {
@@ -367,20 +426,24 @@ uint64_t yk_scope(void) {
         ? (__bridge NSString *)role : nil;
     NSString *subroleStr = (s == kAXErrorSuccess && sub && CFGetTypeID(sub) == CFStringGetTypeID())
         ? (__bridge NSString *)sub : nil;
+    // Fail closed if subrole lookup errors out (e.g. IPC timeout) rather than assuming non-secure.
+    BOOL subroleUnreadable = (s != kAXErrorSuccess &&
+                              s != kAXErrorAttributeUnsupported &&
+                              s != kAXErrorNoValue);
     BOOL editable = queryEditableForRole(focus, roleStr);
     BOOL markedText = queryMarkedText(focus);
 
-    bool ok = yk_target_eligible(
-        secure,
-        false,
-        false,
-        excl,
-        power,
-        markedText,
-        roleStr.UTF8String,
-        subroleStr.UTF8String,
-        editable
-    );
+    YKTargetFlags targetFlags = {
+        .secure_input = secure ? true : false,
+        .is_self_app = false,
+        .is_trial_field = false,
+        .excluded_app = excl ? true : false,
+        .power_enabled = power ? true : false,
+        .marked_text = markedText ? true : false,
+        .editable = editable ? true : false,
+        .subrole_unreadable = subroleUnreadable ? true : false,
+    };
+    bool ok = yk_target_eligible(targetFlags, roleStr.UTF8String, subroleStr.UTF8String);
 
     if (role) CFRelease(role);
     if (sub) CFRelease(sub);
@@ -598,7 +661,7 @@ void yk_show_suggestions(const char *const *words, size_t count, int32_t selecte
 - (NSInteger)visibleRowCount {
     switch (self.tab) {
         case 0: return 4;
-        case 1: return 3;
+        case 1: return 4;
         case 2: {
             NSInteger start = self.appPage * 3;
             if (start >= (NSInteger)self.appsList.count) return 1; // "Oçiq ilova topilmadi"
@@ -622,12 +685,14 @@ void yk_show_suggestions(const char *const *words, size_t count, int32_t selecte
         if (p.x >= 418 && p.x < 521) return 8;
         if (p.x >= 521 && p.x < 624) return 9;
     }
-    // Rows: 0..visibleRowCount-1 (clamped above footer y = 326)
+    // Rows: 0..visibleRowCount-1 (synced with Slint compact geometry for 4 rows)
     NSInteger count = [self visibleRowCount];
     if (p.x >= 194 && p.x < 652 && p.y >= 76 && p.y < 326) {
+        CGFloat pitch = (count > 3) ? 60.0 : 72.0;
+        CGFloat rowH = (count > 3) ? 58.0 : 70.0;
         for (NSInteger i = 0; i < count; i++) {
-            CGFloat yTop = 76.0 + i * 72.0;
-            CGFloat yBot = MIN(yTop + 70.0, 326.0);
+            CGFloat yTop = 76.0 + i * pitch;
+            CGFloat yBot = yTop + rowH;
             if (p.y >= yTop && p.y < yBot) {
                 return i;
             }
@@ -711,19 +776,25 @@ void yk_show_suggestions(const char *const *words, size_t count, int32_t selecte
         checks[2] = launchAgentEnabled();
         checks[3] = NO;
     } else if (self.tab == 1) {
+        char fallbackBuf[256] = {0};
+        yk_fallback_keys_summary(fallbackBuf, sizeof(fallbackBuf));
+        NSString *fallbackNote = [NSString stringWithUTF8String:fallbackBuf] ?: @"settings.txt";
         [labels addObjectsFromArray:@[
             @"Söz takliflari",
             @"Til modeli",
-            @"Gap boşida katta harf"
+            @"Gap boşida katta harf",
+            @"Zaxira tugmalar"
         ]];
         [notes addObjectsFromArray:@[
             @"Yozayotganda luğatdan söz taklif qiliş",
             @"Söz tanlaşda kontekstni hisobga oliş",
-            @"Nuqtadan keyin birinçi harfni katta qiliş"
+            @"Nuqtadan keyin birinçi harfni katta qiliş",
+            fallbackNote
         ]];
         checks[0] = [prefs boolForKey:@"suggest"];
         checks[1] = [prefs boolForKey:@"model"];
         checks[2] = yk_get_auto_capitalize() ? YES : NO;
+        checks[3] = NO;
     } else if (self.tab == 2) {
         NSArray<NSString *> *exclusions = [prefs stringArrayForKey:@"exceptions"] ?: @[];
         NSInteger start = self.appPage * 3;
@@ -810,16 +881,9 @@ void yk_show_suggestions(const char *const *words, size_t count, int32_t selecte
         [self.window close];
         return;
     }
-    if (code == 48) { // Tab (Shift+Tab goes backward)
-        BOOL shift = (event.modifierFlags & NSEventModifierFlagShift) != 0;
-        self.tab = (self.tab + (shift ? 3 : 1)) % 4;
-        self.hover = -1;
-        if (self.tab == 2) [self reloadApps];
-        [self setNeedsDisplay:YES];
-        return;
-    }
-    if (code == 123 || code == 124) { // Left / Right
-        self.tab = (self.tab + (code == 123 ? 3 : 1)) % 4;
+    if (code == 48 || code == 123 || code == 124) { // Tab / Shift+Tab / Left / Right
+        BOOL backward = (code == 123) || (code == 48 && (event.modifierFlags & NSEventModifierFlagShift) != 0);
+        self.tab = (self.tab + (backward ? 3 : 1)) % 4;
         self.hover = -1;
         if (self.tab == 2) [self reloadApps];
         [self setNeedsDisplay:YES];
@@ -1025,7 +1089,7 @@ void yk_run(void *ctx, bool (*start)(void *)) {
         NSMenu *menu = [NSMenu new];
         menu.autoenablesItems = NO;
         menu.delegate = controller;
-        for (NSString *title in @[@"Yoqilgan    ⌃⌥Y", @"Eski yozuv    ⌃⌥L", @"Takliflar", @"Model", @"Istisno", @"Birinçi söz…"]) {
+        for (NSString *title in @[@"Yoqilgan    Ctrl+Option+Y", @"Eski yozuv    Ctrl+Option+L", @"Takliflar", @"Model", @"Istisno", @"Birinçi söz…"]) {
             NSMenuItem *row = [menu addItemWithTitle:title action:@selector(choose:) keyEquivalent:@""];
             row.target = controller;
             row.tag = menu.numberOfItems - 1;

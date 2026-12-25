@@ -3,7 +3,7 @@
 //! Ishlash uchun macOS **System Settings → Privacy & Security → Accessibility**
 //! ruxsati talab qilinadi.
 
-use crate::desktop::{self, Desktop};
+use crate::desktop::Desktop;
 use std::ffi::{c_void, CString};
 use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use std::sync::Mutex;
@@ -13,7 +13,7 @@ use yangi_klaviyatura_daemon_common::action::{Action, KeyEvent};
 use yangi_klaviyatura_daemon_common::settings;
 
 use crate::events::*;
-use crate::keymap::{cg_keycode_to_vk, KVK_DELETE};
+use crate::keymap::{cg_keycode_to_vk, shortcut_toggle_index, KVK_DELETE};
 
 /// O'zimiz yuborgan hodisalarni tanib olish uchun `CGEventSourceUserData` belgisi ("YKLV").
 const INJECTED_TAG: i64 = 0x594B_4C56;
@@ -182,9 +182,35 @@ pub extern "C" fn yk_set_auto_capitalize(enabled: bool) {
             st.set_auto_capitalize(enabled);
         }
     }
-    if let Err(err) = desktop::persist_auto_capitalize(&settings::settings_path(), enabled) {
+    if let Err(err) = settings::persist_auto_capitalize(&settings::settings_path(), enabled) {
         eprintln!("auto_capitalize saqlanmadi: {err}");
     }
+}
+
+/// Faol Shift-qoidalarining qisqa matnini (masalan, `Shift+X → ş, Shift+V → ç`)
+/// NUL bilan tugaydigan UTF-8 satr sifatida AppKit buferiga yozadi.
+///
+/// # Safety
+/// `out` kamida `len` bayt yoziladigan xotira bo‘lishi shart.
+#[no_mangle]
+pub unsafe extern "C" fn yk_fallback_keys_summary(
+    out: *mut std::ffi::c_char,
+    len: usize,
+) -> usize {
+    if out.is_null() || len == 0 {
+        return 0;
+    }
+    let summary = settings::format_fallback_keys(&settings::Settings::load().fallback_keys);
+    let mut end = summary.len().min(len - 1);
+    while end > 0 && !summary.is_char_boundary(end) {
+        end -= 1;
+    }
+    // SAFETY: `out` kamida `len` baytga ega va `end < len`, shuning uchun NUL bayt sig‘adi.
+    unsafe {
+        std::ptr::copy_nonoverlapping(summary.as_ptr(), out.cast::<u8>(), end);
+        *out.add(end) = 0;
+    }
+    end
 }
 
 struct TapContext {
@@ -330,15 +356,17 @@ extern "C" fn event_callback(
     let Ok(mut st) = ctx.state.try_lock() else {
         return event;
     };
-    if ctrl && alt && !shift && matches!(keycode, 0x25 | 0x10) {
-        st.reset();
-        // SAFETY: 8 — kCGKeyboardEventAutorepeat, menyu indeksi 0 yoki 1.
-        unsafe {
-            if CGEventGetIntegerValueField(event, 8) == 0 {
-                yk_toggle(i32::from(keycode == 0x25));
+    if ctrl && alt && !shift {
+        if let Some(toggle_idx) = shortcut_toggle_index(keycode, read_unicode_char(event)) {
+            st.reset();
+            // SAFETY: 8 — kCGKeyboardEventAutorepeat, menyu indeksi 0 yoki 1.
+            unsafe {
+                if CGEventGetIntegerValueField(event, 8) == 0 {
+                    yk_toggle(toggle_idx);
+                }
             }
+            return std::ptr::null_mut();
         }
-        return std::ptr::null_mut();
     }
     // SAFETY: Tap va AppKit bitta asosiy oqimda ishlaydi.
     let scope = unsafe { yk_scope() };

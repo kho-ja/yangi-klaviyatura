@@ -130,17 +130,25 @@ pub unsafe extern "C" fn yk_render_settings(
         let label = if row.label.is_null() {
             ""
         } else {
-            unsafe { std::ffi::CStr::from_ptr(row.label) }
-                .to_str()
-                .unwrap_or("")
+            match unsafe { std::ffi::CStr::from_ptr(row.label) }.to_str() {
+                Ok(s) => s,
+                Err(err) => {
+                    eprintln!("yk_render_settings: noto‘g‘ri UTF-8 label: {err}");
+                    ""
+                }
+            }
         };
         // SAFETY: Chaqiruvchi null bo‘lmagan `note` NUL bilan tugaydigan C satri ekanini kafolatlaydi.
         let note = if row.note.is_null() {
             ""
         } else {
-            unsafe { std::ffi::CStr::from_ptr(row.note) }
-                .to_str()
-                .unwrap_or("")
+            match unsafe { std::ffi::CStr::from_ptr(row.note) }.to_str() {
+                Ok(s) => s,
+                Err(err) => {
+                    eprintln!("yk_render_settings: noto‘g‘ri UTF-8 note: {err}");
+                    ""
+                }
+            }
         };
         ui_rows.push(yk_desktop_ui::SettingsRow {
             label,
@@ -334,6 +342,23 @@ mod ffi_tests {
         assert_ne!(frames[0], frames[1]);
         assert_ne!(frames[1], frames[2]);
         assert_ne!(frames[2], frames[3]);
+    }
+
+    #[test]
+    fn fallback_keys_summary_ffi_writes_nul_terminated_utf8() {
+        let mut buf = [0u8; 128];
+        // SAFETY: `buf` 128 bayt yoziladigan stek buferi.
+        let written =
+            unsafe { tap::yk_fallback_keys_summary(buf.as_mut_ptr().cast(), buf.len()) };
+        assert!(written > 0);
+        assert_eq!(buf[written], 0);
+        let text = std::str::from_utf8(&buf[..written]).unwrap();
+        assert!(!text.is_empty());
+        // SAFETY: null / 0 uzunlik xavfsiz 0 qaytarishi kerak.
+        unsafe {
+            assert_eq!(tap::yk_fallback_keys_summary(std::ptr::null_mut(), 16), 0);
+            assert_eq!(tap::yk_fallback_keys_summary(buf.as_mut_ptr().cast(), 0), 0);
+        }
     }
 
     #[test]
