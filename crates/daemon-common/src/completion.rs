@@ -26,6 +26,22 @@ fn legacy(s: &str) -> String {
         .replace('ş', "sh")
         .replace('ç', "ch")
 }
+/// Taklif qabul qilinganda butun prefiksni qayta yozmasdan, faqat farqli qismini
+/// almashtirish uchun minimal `(o'chiriladigan_belgilar, qo'shiladigan_matn)` juftini hisoblaydi.
+///
+/// Elektron va veb ilovalarda ortiqcha Backspace miltillashini kamaytirish uchun umumiy
+/// prefiks saqlanib qoladi va natija oxiriga bo'sh joy qo'shiladi.
+pub fn commit_diff(prefix: &str, word: &str) -> (usize, String) {
+    let same = prefix
+        .chars()
+        .zip(word.chars())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let delete_chars = prefix.chars().count() - same;
+    let suffix: String = word.chars().skip(same).collect();
+    (delete_chars, format!("{suffix} "))
+}
+
 impl Dictionary {
     pub fn load(path: &Path) -> std::io::Result<Self> {
         let normalized = path.with_file_name("suggestions.bin");
@@ -182,5 +198,26 @@ mod tests {
         assert!(d.words("öz", false).iter().all(|w| w.starts_with("öz")));
         drop(d);
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn commit_diff_minimal_replacements() {
+        // Aniq mos prefiks: hech narsa o'chirilmaydi, faqat qo'shimcha + bo'sh joy.
+        assert_eq!(commit_diff("ozb", "ozbek"), (0, "ek ".to_string()));
+        assert_eq!(commit_diff("şahar", "şahar"), (0, " ".to_string()));
+
+        // Katta/kichik harf o'zgarishi va qisman moslik.
+        assert_eq!(commit_diff("ozb", "Özbek"), (3, "Özbek ".to_string()));
+        assert_eq!(commit_diff("Ozb", "O'zbek"), (2, "'zbek ".to_string()));
+
+        // Bo'sh prefiks.
+        assert_eq!(commit_diff("", "özbek"), (0, "özbek ".to_string()));
+
+        // UTF-8 diakritik harflar (ö, ğ, ş, ç) belgi soni bo'yicha hisoblanadi, bayt bo'yicha emas.
+        assert_eq!(commit_diff("özb", "özbekiston"), (0, "ekiston ".to_string()));
+        assert_eq!(commit_diff("o'z", "özbek"), (3, "özbek ".to_string()));
+        assert_eq!(commit_diff("ğo", "ğişt"), (1, "işt ".to_string()));
+        assert_eq!(commit_diff("şah", "şahar"), (0, "ar ".to_string()));
+        assert_eq!(commit_diff("çiroy", "çiroyli"), (0, "li ".to_string()));
     }
 }

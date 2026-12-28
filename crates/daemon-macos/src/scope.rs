@@ -104,16 +104,16 @@ pub unsafe extern "C" fn yk_target_eligible(
     role: *const std::ffi::c_char,
     subrole: *const std::ffi::c_char,
 ) -> bool {
-    // SAFETY: Chaqiruvchi null bo‘lmagan `role` NUL bilan tugaydigan yaroqli C satri ekanini kafolatlaydi.
     let role = if role.is_null() {
         None
     } else {
+        // SAFETY: Chaqiruvchi null bo‘lmagan `role` NUL bilan tugaydigan yaroqli C satri ekanini kafolatlaydi.
         unsafe { std::ffi::CStr::from_ptr(role) }.to_str().ok()
     };
-    // SAFETY: Chaqiruvchi null bo‘lmagan `subrole` NUL bilan tugaydigan yaroqli C satri ekanini kafolatlaydi.
     let subrole = if subrole.is_null() {
         None
     } else {
+        // SAFETY: Chaqiruvchi null bo‘lmagan `subrole` NUL bilan tugaydigan yaroqli C satri ekanini kafolatlaydi.
         unsafe { std::ffi::CStr::from_ptr(subrole) }.to_str().ok()
     };
     is_eligible(&TargetInfo {

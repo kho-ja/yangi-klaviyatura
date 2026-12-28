@@ -4,13 +4,13 @@ macOS daemon `CGEventTap` orqali tizim bo'ylab ishlaydi (Safari, Chrome, Telegra
 
 ## O'rnatish
 
-### 1-usul: 1 qatorli buyruq (eng osoni — Gatekeeper ogohlantirishisiz)
+### 1-usul: 1 qatorli buyruq (Apple Silicon, Gatekeeper ogohlantirishisiz)
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/kho-ja/yangi-klaviyatura/main/scripts/get.sh | bash
 ```
 
-### 2-usul: `.pkg` o'rnatgich (brauzerdan)
+### 2-usul: `.pkg` o'rnatgich (brauzerdan, Apple Silicon)
 
 1. [GitHub Releases](https://github.com/kho-ja/yangi-klaviyatura/releases/latest) dan `Yangi-Ozbek-Klaviaturasi-<versiya>-macos-aarch64.pkg` faylini yuklab oling va ikki marta bosing.
 2. Agar macOS Gatekeeper *"Apple could not verify…"* oynasini chiqarsa:
@@ -18,11 +18,13 @@ curl -fsSL https://raw.githubusercontent.com/kho-ja/yangi-klaviyatura/main/scrip
    - **System Settings → Privacy & Security** → pastroq tushing → **Open Anyway** tugmasini bosing.
 3. **Continue → Install** bosing.
 
-### 3-usul: Repodan build qilish (dasturchilar uchun)
+### 3-usul: Repodan build qilish (Apple Silicon va Intel Mac uchun)
 
 ```bash
 bash scripts/install-macos.sh
 ```
+
+Bu buyruq ilovani `~/Applications/Yangi O'zbek Klaviaturasi.app` ga o'rnatadi va `~/Library/LaunchAgents/uz.yangi-klaviyatura.user.plist` orqali ishga tushiradi.
 
 ## Bir martalik ruxsatlar (Accessibility va Input Monitoring)
 
@@ -31,20 +33,47 @@ O'rnatilgach macOS xavfsizlik qoidasiga ko'ra quyidagi ruxsatlarni yoqing:
 1. **Accessibility (majburiy):**
    **System Settings → Privacy & Security → Accessibility**
    - **`Yangi O'zbek Klaviaturasi`** ni **ON** qiling.
-   - Ro'yxatda yo'q bo'lsa **`+`** bosib **Applications** papkasidan **`Yangi O'zbek Klaviaturasi`** ni tanlang.
+   - Ro'yxatda yo'q bo'lsa **`+`** bosib **Applications** (yoki `~/Applications`) papkasidan **`Yangi O'zbek Klaviaturasi`** ni tanlang.
 2. **Input Monitoring (agar ro'yxatda ko'rinsa):**
    **System Settings → Privacy & Security → Input Monitoring**
    - **`Yangi O'zbek Klaviaturasi`** ko'rinsa, uni ham **ON** qiling.
 
 Ruxsat yoqilgandan **2 soniya** ichida daemon o'zi avtomatik ishga tushadi (qayta ishga tushirish shart emas).
 
-## Foydalanish
+## Foydalanish va tugma birikmalari
 
 - **Yoqib-o'chirish:** `Ctrl + Option + Y`
+- **Yangi alifbo / eski yozuvni almashtirish:** `Ctrl + Option + L`
 - **Darhol qoidalar:** `o'` → `ö`, `g'` → `ğ`
-- **So'z chegarasida (probel):** `ozbekcha ` → `özbekça `, `o'clock ` → `o'clock `
+- **So'z chegarasida (probel/Enter/Tab):** `ozbekcha ` → `özbekça `, `o'clock ` → `o'clock `
 - **Ortga qaytarish (Undo):** probeldan keyin `Backspace`
-- **Sozlamalar fayli:** `~/Library/Application Support/YangiKlaviyatura/settings.txt`
+
+## Menu bar holatlari va interfeys
+
+Menu bar'dagi belgi klaviaturaning joriy holatini ko'rsatadi:
+- **Faol (yangi alifbo)** — konvertatsiya yangi o'zbek alifbosiga (`ö`, `ğ`, `ş`, `ç`) ishlayapti.
+- **Faol (eski yozuv)** — konvertatsiya eski yozuv (`o'`, `g'`, `sh`, `ch`) rejimida ishlayapti (`Ctrl + Option + L`).
+- **O'chirilgan** — klaviatura vaqtincha o'chirilgan (`Ctrl + Option + Y`).
+- **Istisno qilingan** — joriy faol ilova istisnolar ro'yxatida (konvertatsiya avtomatik to'xtatilgan).
+- **Mavjud emas (Unavailable)** — Accessibility ruxsati berilmagan yoki model/lug'at yuklanmagan.
+- **Xatolik (Error)** — `CGEventTap` ishga tushmadi yoki matn kiritishda xatolik yuz berdi.
+
+Menu bar menyusi orqali quyidagi oynalar va funksiyalar mavjud:
+- **Sozlamalar** — 4 bo'limli oyna:
+  - *Umumiy*: klaviaturani yoqib-o'chirish, tizim bilan birga ishga tushirish, ekran indikatori (OSD).
+  - *Yozish*: aqlli model, so'z takliflari, katta harf (`auto_capitalize`), zaxira `Shift+` tugmalari.
+  - *Ilovalar*: konvertatsiya o'chiriladigan istisno ilovalar ro'yxati.
+  - *Maxfiylik*: parol maydonlaridan avtomatik himoya va mahalliy (oflayn) ishlash ma'lumoti.
+- **Ekran indikatori (OSD)** — rejim o'zgarganda (`Ctrl + Option + Y`, `Ctrl + Option + L` yoki istisno) kursor/karetka yonida qisqa xabar ko'rsatadi.
+- **So'z takliflari (Suggestions)** — yozish jarayonida lug'at asosida so'z variantlarini taklif qiladi (`Tab` / `Enter` / strelkalar bilan tanlash).
+- **Ilova istisnolari** — joriy ilovani menu bar'dan bir bosishda istisnolar ro'yxatiga qo'shish yoki olib tashlash mumkin.
+
+## Sozlamalar va loglar qayerda saqlanadi
+
+macOS da sozlamalar ikki joyda saqlanadi:
+- **UI sozlamalari, istisnolar, OSD va tanishtiruv holati:** `NSUserDefaults` (`uz.yangi-klaviyatura` domeni).
+- **Yozish sozlamalari (`auto_capitalize` va zaxira `Shift+` tugmalari):** `~/Library/Application Support/YangiKlaviyatura/settings.txt`.
+- **Loglar (`scripts/install-macos.sh` orqali o'rnatilganda):** `~/Library/Logs/YangiKlaviyatura/daemon.{log,err}`.
 
 ## Terminalda sinash (Accessibility'siz)
 
@@ -54,6 +83,16 @@ cargo run --release -p yangi-klaviyatura-macos -- --selftest "men ozbekistonda y
 
 ## O'chirish
 
+Foydalanuvchi o'rnatishi (`scripts/install-macos.sh`) uchun:
+
 ```bash
 bash scripts/uninstall-macos.sh
 ```
+
+Agar `.pkg` orqali `/Applications` ga o'rnatilgan bo'lsa, tizim fayllarini ham tozalash uchun `sudo` bilan ishga tushiring:
+
+```bash
+sudo bash scripts/uninstall-macos.sh
+```
+
+Skript foydalanuvchi va tizim LaunchAgent'larini to'xtatib o'chiradi, ishlab turgan daemon jarayonini yopadi, `.app` ilovasini (`~/Applications` va `/Applications`), `~/Library/Application Support/YangiKlaviyatura`, `~/Library/Logs/YangiKlaviyatura` papkalarini hamda `uz.yangi-klaviyatura` (`NSUserDefaults`) sozlamalarini tozalaydi.

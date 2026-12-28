@@ -18,6 +18,7 @@ thread_local! {
  static HOVER:Cell<(HWND,i32)>=Cell::new((HWND::default(),-1));
 }
 const OPEN: usize = 1;
+const CMD_AUTO_CAP: usize = 4;
 type Row = (&'static str, &'static str, bool, usize);
 fn rows(page: i32, on: bool, model: bool) -> Vec<Row> {
     let power = ("Klaviatura", "Barça ilovalarda yoqiş", on, CMD_TOGGLE);
@@ -32,7 +33,7 @@ fn rows(page: i32, on: bool, model: bool) -> Vec<Row> {
         if popup::available() { CMD_SUGGEST } else { 0 },
     );
     let alphabet = (
-        "Eski alifbo",
+        "Eski yozuv",
         if crate::welcome::CONFLICT.get() {
             "Ctrl + Alt + L band"
         } else {
@@ -55,6 +56,13 @@ fn rows(page: i32, on: bool, model: bool) -> Vec<Row> {
             0
         },
     );
+    let auto_cap = (
+        "Gap boşida katta harf",
+        "Nuqtadan keyin birinçi harfni katta qiliş",
+        hook::auto_capitalize(),
+        CMD_AUTO_CAP,
+    );
+    let fallback = ("Zaxira tugmalar", "settings.txt", false, 0);
     match page {
         1 => vec![
             power,
@@ -64,6 +72,7 @@ fn rows(page: i32, on: bool, model: bool) -> Vec<Row> {
         ],
         2 => vec![
             power,
+            alphabet,
             (
                 "Windows bilan işga tuşiriş",
                 "Hisobga kirganingizda avtomatik yoqiladi",
@@ -77,7 +86,7 @@ fn rows(page: i32, on: bool, model: bool) -> Vec<Row> {
                 2,
             ),
         ],
-        3 => vec![suggest, alphabet, smart],
+        3 => vec![suggest, smart, auto_cap, fallback],
         4 => {
             let mut rows = Vec::new();
             for (i, name) in exceptions::page().iter().enumerate() {
@@ -153,8 +162,11 @@ pub fn show(owner: HWND) -> bool {
 fn open(menu: bool) -> bool {
     // SAFETY: oyna va uning xabarlar sikli bitta oqimga tegişli.
     unsafe {
-        if !menu && PAGE.get() == 4 {
-            exceptions::scan();
+        if !menu {
+            hook::reload_common_settings();
+            if PAGE.get() == 4 {
+                exceptions::scan();
+            }
         }
         let slot = if menu { &MENU } else { &SETTINGS };
         let mut p = POINT::default();
@@ -276,8 +288,11 @@ fn hit(page: i32, x: i32, y: i32) -> i32 {
     }
     let (left, right, step, n) = match page {
         1 => (8, 298, 45, 4),
-        2 => (194, 644, 72, 3),
-        3 | 4 | 6 => (194, 644, 72, 3),
+        // `Umumiy` (4 ta interaktiv qator) va `Yoziş` (4 ta qator, lekin 4-qator
+        // "Zaxira tugmalar" faqat ma'lumot — bosilmaydi) Slint da 60px kompakt qadamda chiziladi.
+        2 => (194, 644, 60, 4),
+        3 => (194, 644, 60, 3),
+        4 | 6 => (194, 644, 72, 3),
         _ => return -1,
     };
     if (left..right).contains(&x) && (76..76 + n * step).contains(&y) {
@@ -324,7 +339,10 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESU
                 if page == 6 {
                     targets.push(2);
                 }
-                if page <= 4 {
+                if page == 3 {
+                    // 4-qator ("Zaxira tugmalar") faqat ma'lumot bo'lgani uchun fokus olmaydi.
+                    targets.extend(0..3);
+                } else if page <= 4 {
                     targets.extend(0..rows(page, false, false).len() as i32);
                 }
                 if page == 4 {
@@ -383,6 +401,9 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESU
                                 if let Some(name) = exceptions::page().get(cmd - 5) {
                                     exceptions::toggle(name.clone(), OWNER.get());
                                 }
+                            } else if cmd == CMD_AUTO_CAP {
+                                hook::set_auto_capitalize(!hook::auto_capitalize());
+                                refresh();
                             } else if cmd == 3 {
                                 crate::desktop_settings::toggle_startup();
                                 refresh();
@@ -410,6 +431,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESU
                     let (on, model) = hook::controls();
                     let items = rows(page, on, model);
                     let list = exceptions::page();
+                    let fallback = hook::fallback_keys_summary();
                     let data: Vec<_> = items
                         .iter()
                         .map(|&(title, note, flag, cmd)| {
@@ -421,6 +443,8 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESU
                             };
                             let note = if (5..=7).contains(&cmd) && list[cmd - 5].contains('\\') {
                                 list[cmd - 5].as_str()
+                            } else if title == "Zaxira tugmalar" {
+                                fallback.as_str()
                             } else {
                                 note
                             };
@@ -493,7 +517,9 @@ mod tests {
         assert_eq!(super::hit(1, 28, 277), -1);
         assert_eq!(super::hit(4, 580, 350), 9);
         assert_eq!(super::hit(2, 600, 254), 2);
+        assert_eq!(super::hit(2, 600, 280), 3);
         assert_eq!(super::hit(3, 600, 254), 2);
+        assert_eq!(super::hit(3, 600, 280), -1);
         assert_eq!(super::hit(4, 600, 108), 0);
         assert_eq!(super::hit(5, 70, 146), 11);
     }

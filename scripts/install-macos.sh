@@ -29,7 +29,7 @@ USER_PLIST="$LAUNCH_AGENTS_DIR/uz.yangi-klaviyatura.user.plist"
 SYSTEM_PLIST="/Library/LaunchAgents/uz.yangi-klaviyatura.plist"
 UID_NUM="$(id -u)"
 
-DATA_URL="${YANGI_DATA_URL:-https://github.com/kho-ja/yangi-klaviyatura/releases/download/v0.2.0/yangi-klaviyatura-data-0.2.0.tar.gz}"
+DATA_URL="${YANGI_DATA_URL:-https://github.com/kho-ja/yangi-klaviyatura/releases/download/v${VERSION}/yangi-klaviyatura-data-${VERSION}.tar.gz}"
 
 mkdir -p "$APP/Contents/MacOS" "$DATA_DST" "$LOG_DIR" "$LAUNCH_AGENTS_DIR"
 
@@ -185,7 +185,17 @@ echo "Selftest passed: model loaded and conversion verified."
 
 # 6. Single LaunchAgent hygiene (preserve existing NSUserDefaults / settings.txt, never reset TCC)
 if [ -f "$SYSTEM_PLIST" ]; then
-    echo "Warning: system-wide LaunchAgent exists at $SYSTEM_PLIST; remove it with 'sudo launchctl bootout gui/$UID_NUM $SYSTEM_PLIST 2>/dev/null || true; sudo rm -f $SYSTEM_PLIST' to avoid duplicate instances." >&2
+    if [ "${YANGI_SKIP_LAUNCHCTL:-0}" != "1" ]; then
+        launchctl bootout "gui/$UID_NUM" "$SYSTEM_PLIST" 2>/dev/null || launchctl unload "$SYSTEM_PLIST" 2>/dev/null || true
+    fi
+    if [ -w "$(dirname "$SYSTEM_PLIST")" ]; then
+        rm -f "$SYSTEM_PLIST"
+        echo "Removed conflicting system-wide LaunchAgent at $SYSTEM_PLIST."
+    else
+        echo "Warning: system-wide LaunchAgent exists at $SYSTEM_PLIST (unloaded for this session, but will reload on next login)." >&2
+        echo "Remove it permanently to avoid duplicate instances:" >&2
+        echo "  sudo launchctl bootout gui/$UID_NUM $SYSTEM_PLIST 2>/dev/null || true && sudo rm -f $SYSTEM_PLIST" >&2
+    fi
 fi
 
 if [ "${YANGI_SKIP_LAUNCHCTL:-0}" != "1" ]; then
@@ -235,4 +245,4 @@ echo "  $USER_PLIST"
 echo "Next step (first install only): grant Accessibility permission in:"
 echo "  System Settings -> Privacy & Security -> Accessibility -> add:"
 echo "  $APP"
-echo "Toggle on/off anytime with: Ctrl+Option+Y"
+echo "Toggle on/off anytime with: Ctrl+Option+Y (switch script: Ctrl+Option+L)"

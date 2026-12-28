@@ -43,4 +43,4 @@ So'zlarni tanib, tutuq belgisini tiklash va chastota bo'yicha farqlash uchun ish
 
 **Windows Desktop Preview** — joriy klaviatura tartibida ishlaydigan, til profilini talab qilmaydigan daemon. Tray yuzchasi konvertatsiyaning yoqilgan yoki öçirilgan holatini bildiradi. Modelni öçiriş mexanik qoidalarni öçirmaydi.
 
-**Alifboni almaştiriş** — Windows Desktop’da Ctrl+Alt+L eski va yangi yozuvni almaştiradi. Ctrl+Alt+Y klaviaturani yoqadi yoki öçiradi. Bu ikki tanlov alohida saqlanadi.
+**Alifboni almaştiriş** — Windows Desktop’da `Ctrl+Alt+L`, macOS’da `Ctrl+Option+L` yangi alifbo va eski yozuvni almaştiradi. Klaviaturani yoqiş yoki öçiriş uchun Windows/Linux’da `Ctrl+Alt+Y`, macOS’da `Ctrl+Option+Y` işlatiladi. Bu ikki tanlov alohida saqlanadi.

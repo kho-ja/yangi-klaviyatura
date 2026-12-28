@@ -29,12 +29,20 @@ pub fn reset_input() {
     });
 }
 
+/// Taklif oynasidan tashqarida sichqoncha bosilganda taklif va so'z holatini
+/// 100 ms taymerni kutmasdan darhol tozalash uchun ichki xabar.
+const POINTER_CLICK: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 45;
+
 // Hook holati — o'rnatilgan thread'ga tegishli (hook xuddi shu
 // thread'da ishlaydi).
 thread_local! {
     static STATE: std::cell::RefCell<Option<DaemonState>> = const { std::cell::RefCell::new(None) };
     static TASKBAR: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static TRAY_WINDOW: std::cell::Cell<Option<HWND>> = const { std::cell::Cell::new(None) };
+    #[cfg(feature = "desktop")]
+    static AUTO_CAPITALIZE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    #[cfg(feature = "desktop")]
+    static FALLBACK_SUMMARY: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
 }
 
 /// Hook o'rnatadi va xabar siklini ishga tushiradi (bloklovchi).
@@ -43,6 +51,8 @@ thread_local! {
 /// chiqadi: foydalanuvchining sessiyasi buzilmasligi kerak.
 pub fn run(state: DaemonState) {
     STATE.with(|s| *s.borrow_mut() = Some(state));
+    #[cfg(feature = "desktop")]
+    reload_common_settings();
     // SAFETY: Win32 tray oynasi, `WH_KEYBOARD_LL` hook va standart `GetMessageW` sikli.
     unsafe {
         TASKBAR.with(|id| id.set(RegisterWindowMessageW(w!("TaskbarCreated"))));
@@ -120,9 +130,16 @@ unsafe extern "system" fn pointer_proc(code: i32, w: WPARAM, l: LPARAM) -> LRESU
         let pos = (*(l.0 as *const MSLLHOOKSTRUCT)).pt;
         if !popup::contains_point(pos) {
             crate::caret::pointer_changed();
+            if let Some(hwnd) = TRAY_WINDOW.get() {
+                let _ = PostMessageW(Some(hwnd), POINTER_CLICK, WPARAM(0), LPARAM(0));
+            }
         }
     }
     CallNextHookEx(None, code, w, l)
+}
+/// `Ctrl+Alt+Y` kombinatsiyasi Shift bosilmagandagina yoqish/o'chirishni ishga tushiradi.
+fn is_toggle_hotkey(vk: u32, ctrl: bool, alt: bool, shift: bool) -> bool {
+    vk == 0x59 && ctrl && alt && !shift
 }
 unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code < 0 {
@@ -140,12 +157,12 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
 
     #[cfg(feature = "desktop")]
     if !injected {
-        let pending = !crate::exceptions::matches_window();
-        if pending {
+        if !crate::exceptions::matches_window() && crate::exceptions::sync_from_hook() {
             changed_window();
         }
+        let pending = !crate::exceptions::matches_window();
         if (pending || crate::exceptions::blocked())
-            && !(kb.vkCode == 0x59 && (!down || (ctrl && alt)))
+            && !(kb.vkCode == 0x59 && (!down || (ctrl && alt && !shift)))
         {
             return CallNextHookEx(None, code, wparam, lparam);
         }
@@ -153,7 +170,7 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
     if injected {
         return CallNextHookEx(None, code, wparam, lparam);
     }
-    if down && !(ctrl && alt && kb.vkCode == 0x59) && !crate::caret::permitted() {
+    if down && !is_toggle_hotkey(kb.vkCode, ctrl, alt, shift) && !crate::caret::permitted() {
         reset_input();
         popup::cancel();
         return CallNextHookEx(None, code, wparam, lparam);
@@ -179,7 +196,7 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
         if popup::before(kb.vkCode, modified) {
             return LRESULT(1);
         }
-        if !(ctrl && alt && kb.vkCode == 0x59) && (popup::old() || modified) {
+        if !is_toggle_hotkey(kb.vkCode, ctrl, alt, shift) && (popup::old() || modified) {
             if !modified {
                 popup::typed(kb.vkCode, ch, "");
             }
@@ -319,6 +336,11 @@ unsafe extern "system" fn tray_proc(
         crate::exceptions::sync();
         return LRESULT(0);
     }
+    if msg == POINTER_CLICK {
+        popup::cancel();
+        reset_input();
+        return LRESULT(0);
+    }
     if msg == crate::indicator::SHOW {
         crate::indicator::schedule(hwnd, wparam.0 != 0);
         return LRESULT(0);
@@ -431,6 +453,53 @@ pub fn controls() -> (bool, bool) {
     })
 }
 
+/// `settings.txt` dan `auto_capitalize` va Shift-zaxira tugmalar xulosasini keshga yuklaydi
+/// (`WM_PAINT` ichida disk o'qilmasligi uchun).
+#[cfg(feature = "desktop")]
+pub fn reload_common_settings() {
+    let loaded = yangi_klaviyatura_daemon_common::settings::Settings::load();
+    AUTO_CAPITALIZE.set(loaded.auto_capitalize);
+    let summary =
+        yangi_klaviyatura_daemon_common::settings::format_fallback_keys(&loaded.fallback_keys);
+    FALLBACK_SUMMARY.with(|slot| *slot.borrow_mut() = summary);
+}
+
+/// Joriy `auto_capitalize` holatini sozlamalar oynasiga qaytaradi.
+#[cfg(feature = "desktop")]
+pub fn auto_capitalize() -> bool {
+    AUTO_CAPITALIZE.get()
+}
+
+/// `auto_capitalize` holatini jonli yadroda va `settings.txt` faylida yangilaydi.
+#[cfg(feature = "desktop")]
+pub fn set_auto_capitalize(enabled: bool) {
+    AUTO_CAPITALIZE.set(enabled);
+    STATE.with(|slot| {
+        if let Some(state) = slot.borrow_mut().as_mut() {
+            state.engine.set_auto_capitalize(enabled);
+        }
+    });
+    if let Err(err) = yangi_klaviyatura_daemon_common::settings::persist_auto_capitalize(
+        &yangi_klaviyatura_daemon_common::settings::settings_path(),
+        enabled,
+    ) {
+        eprintln!("[yangi-klaviyatura] auto_capitalize saqlanmadi: {err}");
+    }
+}
+
+/// Keshlangan Shift-zaxira tugmalar xulosasini qaytaradi.
+#[cfg(feature = "desktop")]
+pub fn fallback_keys_summary() -> String {
+    FALLBACK_SUMMARY.with(|slot| {
+        let s = slot.borrow();
+        if s.is_empty() {
+            "Sozlanmagan (settings.txt)".to_owned()
+        } else {
+            s.clone()
+        }
+    })
+}
+
 #[cfg(feature = "desktop")]
 pub fn welcome_command(command: usize) {
     if let Some(h) = TRAY_WINDOW.get() {
@@ -473,6 +542,16 @@ fn high(state: i16) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn toggle_hotkey_rejects_shift() {
+        assert!(is_toggle_hotkey(0x59, true, true, false));
+        assert!(!is_toggle_hotkey(0x59, true, true, true));
+        assert!(!is_toggle_hotkey(0x59, true, false, false));
+        assert!(!is_toggle_hotkey(0x59, false, true, false));
+        assert!(!is_toggle_hotkey(0x41, true, true, false));
+    }
+
     #[test]
     fn tray_click_and_menu_share_keyboard_state() {
         STATE.with(|s| *s.borrow_mut() = Some(DaemonState::new()));

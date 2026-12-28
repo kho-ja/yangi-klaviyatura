@@ -26,7 +26,7 @@ fn main() {
     }
 
     if cli::is_selftest(&args) {
-        let mut cfg = config(&args);
+        let mut cfg = cli::load_launch_config(&args);
         cli::maybe_run_selftest(&args, &mut cfg);
         return;
     }
@@ -34,14 +34,31 @@ fn main() {
     #[cfg(target_os = "macos")]
     {
         let Some(_guard) = yangi_klaviyatura_daemon_common::instance::start() else {
+            eprintln!("[yangi-klaviyatura] boshqa nusxa allaqachon ishlamoqda.");
             return;
         };
-        let cfg = config(&args);
+        let cfg = cli::load_launch_config(&args);
+        let has_model = cfg.has_model;
         let dictionary = completion::Dictionary::load(&cfg.lexicon_path)
             .map_err(|e| eprintln!("Takliflar yuklanmadi: {e}"))
             .ok();
+        let has_dictionary = dictionary.is_some();
+        if cfg.debug {
+            eprintln!(
+                "[yangi-klaviyatura] debug: data={}, model={} (yuklandi={}), lug'at={} (takliflar={})",
+                cfg.data_dir.display(),
+                cfg.model_path.display(),
+                has_model,
+                cfg.lexicon_path.display(),
+                has_dictionary,
+            );
+        }
         let state = cli::init_daemon_state("macOS daemon (CGEventTap)", "Ctrl+Option+Y", cfg);
-        tap::run(desktop::Desktop::new(state, dictionary));
+        tap::run(
+            desktop::Desktop::new(state, dictionary),
+            has_model,
+            has_dictionary,
+        );
     }
 
     #[cfg(not(target_os = "macos"))]
@@ -49,41 +66,6 @@ fn main() {
         eprintln!("yangi-klaviyatura-macos faqat macOS'da ishlaydi (--selftest bundan mustasno).");
         std::process::exit(1);
     }
-}
-
-fn config(args: &[String]) -> cli::LaunchConfig {
-    let mut args = args.to_vec();
-    if !args.iter().any(|a| a == "--data") {
-        if let Ok(exe) = std::env::current_exe() {
-            if let Some(dir) = exe.parent() {
-                for path in [dir.join("data"), dir.join("../Resources/data")] {
-                    if path.join("model.ykmm").is_file() {
-                        args.extend(["--data".into(), path.to_string_lossy().into_owned()]);
-                        break;
-                    }
-                    if path.join("model.bin").is_file() {
-                        break;
-                    }
-                }
-            }
-        }
-    }
-    let mut cfg = cli::load_launch_config(&args);
-    let mapped = cfg.data_dir.join("model.ykmm");
-    if !cfg.has_model && mapped.is_file() && cfg.model_path != mapped {
-        cfg.model_path = mapped;
-        let suffix = ["suffixes.txt", "affixes.txt", "uz_UZ.aff"]
-            .into_iter()
-            .map(|n| cfg.data_dir.join(n))
-            .find(|p| p.exists());
-        cfg.has_model = cfg.engine.load_resources(
-            &cfg.model_path,
-            &cfg.lexicon_path,
-            Some(&cfg.data_dir.join("english_reject.txt")),
-            suffix.as_deref(),
-        );
-    }
-    cfg
 }
 
 /// Sozlamalar oynasidagi bitta qator uchun C-ABI tuzilmasi.
@@ -126,10 +108,10 @@ pub unsafe extern "C" fn yk_render_settings(
     };
     let mut ui_rows = Vec::with_capacity(slice.len());
     for row in slice {
-        // SAFETY: Chaqiruvchi null bo‘lmagan `label` NUL bilan tugaydigan C satri ekanini kafolatlaydi.
         let label = if row.label.is_null() {
             ""
         } else {
+            // SAFETY: Chaqiruvchi null bo‘lmagan `label` NUL bilan tugaydigan C satri ekanini kafolatlaydi.
             match unsafe { std::ffi::CStr::from_ptr(row.label) }.to_str() {
                 Ok(s) => s,
                 Err(err) => {
@@ -138,10 +120,10 @@ pub unsafe extern "C" fn yk_render_settings(
                 }
             }
         };
-        // SAFETY: Chaqiruvchi null bo‘lmagan `note` NUL bilan tugaydigan C satri ekanini kafolatlaydi.
         let note = if row.note.is_null() {
             ""
         } else {
+            // SAFETY: Chaqiruvchi null bo‘lmagan `note` NUL bilan tugaydigan C satri ekanini kafolatlaydi.
             match unsafe { std::ffi::CStr::from_ptr(row.note) }.to_str() {
                 Ok(s) => s,
                 Err(err) => {
@@ -174,6 +156,43 @@ pub unsafe extern "C" fn yk_render_settings(
     true
 }
 
+/// AppKit tray popover (`306 × 266`) RGB buferini Windows bilan bir xil Slint dizaynida to‘ldiradi.
+///
+/// # Safety
+/// `out` kamida `len` bayt yoziladigan xotira bo‘lishi shart.
+#[cfg(target_os = "macos")]
+#[no_mangle]
+pub unsafe extern "C" fn yk_render_tray_menu(
+    hover: i32,
+    power: bool,
+    suggest: bool,
+    has_dictionary: bool,
+    excluded: bool,
+    unavailable: bool,
+    scale: u8,
+    out: *mut u8,
+    len: usize,
+) -> bool {
+    if out.is_null() {
+        return false;
+    }
+    let view = yk_desktop_ui::TrayMenuView {
+        hover,
+        power,
+        suggest,
+        has_dictionary,
+        excluded,
+        unavailable,
+    };
+    let data = yk_desktop_ui::render_tray_menu(&view, scale);
+    if data.len() != len {
+        return false;
+    }
+    // SAFETY: AppKit buferi chaqiruv davomida tirik va uzunligi tekshirildi.
+    unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), out, len) };
+    true
+}
+
 /// AppKit takliflar uchun ajratgan RGB buferini strukturalangan ro‘yxat bilan to‘ldiradi.
 ///
 /// # Safety
@@ -185,6 +204,7 @@ pub unsafe extern "C" fn yk_popup_frame(
     words: *const *const std::ffi::c_char,
     count: usize,
     selected: i32,
+    strip: bool,
     scale: u8,
     out: *mut u8,
     len: usize,
@@ -209,7 +229,7 @@ pub unsafe extern "C" fn yk_popup_frame(
         }
     }
     let sel = usize::try_from(selected).ok();
-    let rgb = yk_desktop_ui::popup_frame(&items, sel, scale);
+    let rgb = yk_desktop_ui::popup_frame(&items, sel, strip, scale);
     if rgb.len() != len {
         return false;
     }
@@ -234,12 +254,13 @@ pub extern "C" fn yk_release_intro() {
 pub unsafe extern "C" fn yk_journey_frame(
     page: u8,
     tick: u32,
-    bits: u8,
+    bits: u16,
+    last_toggle: i8,
     scale: u8,
     out: *mut u8,
     len: usize,
 ) {
-    let data = yk_desktop_ui::desktop_journey(page, tick, bits, scale);
+    let data = yk_desktop_ui::desktop_journey(page, tick, bits, last_toggle, scale);
     if !out.is_null() && data.len() == len {
         // SAFETY: AppKit buferi kadr çizilgunça saqlanadi.
         unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), out, len) };
@@ -284,6 +305,7 @@ mod ffi_tests {
                 ptrs.as_ptr(),
                 ptrs.len(),
                 -1,
+                false,
                 1,
                 tab_buf.as_mut_ptr(),
                 tab_buf.len(),
@@ -292,6 +314,7 @@ mod ffi_tests {
                 ptrs.as_ptr(),
                 ptrs.len(),
                 0,
+                false,
                 1,
                 enter_buf.as_mut_ptr(),
                 enter_buf.len(),
@@ -300,12 +323,80 @@ mod ffi_tests {
                 std::ptr::null(),
                 1,
                 -1,
+                false,
                 1,
                 tab_buf.as_mut_ptr(),
                 tab_buf.len(),
             ));
         }
         assert_ne!(tab_buf, enter_buf);
+
+        // Gorizontal tasma (strip=true) rejimi: (10 + 180 * 2) x 48 x 3.
+        let strip_len = (10 + 180 * 2) * 48 * 3;
+        let mut strip_buf = vec![0u8; strip_len];
+        // SAFETY: `ptrs` va `strip_buf` joriy stekda yaroqli.
+        unsafe {
+            assert!(yk_popup_frame(
+                ptrs.as_ptr(),
+                ptrs.len(),
+                -1,
+                true,
+                1,
+                strip_buf.as_mut_ptr(),
+                strip_buf.len(),
+            ));
+        }
+
+        // Tray popover (306 x 266 x 3) FFI tekshiruvi.
+        let tray_len = 306 * 266 * 3;
+        let mut tray_idle = vec![0u8; tray_len];
+        let mut tray_hover = vec![0u8; tray_len];
+        // SAFETY: `tray_idle` va `tray_hover` joriy stekda yaroqli.
+        unsafe {
+            assert!(yk_render_tray_menu(
+                -1,
+                true,
+                true,
+                true,
+                false,
+                false,
+                1,
+                tray_idle.as_mut_ptr(),
+                tray_idle.len(),
+            ));
+            assert!(yk_render_tray_menu(
+                0,
+                true,
+                true,
+                true,
+                false,
+                false,
+                1,
+                tray_hover.as_mut_ptr(),
+                tray_hover.len(),
+            ));
+            assert_ne!(tray_idle, tray_hover);
+            assert!(!yk_render_tray_menu(
+                -1,
+                true,
+                true,
+                true,
+                false,
+                false,
+                1,
+                std::ptr::null_mut(),
+                tray_len,
+            ));
+        }
+    }
+
+    #[test]
+    fn app_version_ffi_returns_cargo_pkg_version() {
+        let ptr = tap::yk_app_version();
+        assert!(!ptr.is_null());
+        // SAFETY: `yk_app_version` statik NUL bilan tugaydigan satr qaytaradi.
+        let version = unsafe { std::ffi::CStr::from_ptr(ptr) }.to_str().unwrap();
+        assert_eq!(version, env!("CARGO_PKG_VERSION"));
     }
 
     #[test]

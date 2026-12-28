@@ -229,7 +229,11 @@ pub fn before(vk: u32, modified: bool) -> bool {
         refresh(false);
     }
     let Some(anchor) = LIST.with(|l| l.borrow().anchor) else {
-        if matches!(vk, 9 | 13 | 27 | 33..=40 | 46) {
+        if matches!(vk, 9 | 13) {
+            // Enter/Tab so'z chegarasi sifatida `action::decide` ga yetishi kerak:
+            // yadro so'z buferini tozalamasdan faqat taklif oynasini yopamiz.
+            cancel();
+        } else if matches!(vk, 27 | 33..=40 | 46) {
             reset();
         }
         return false;
@@ -242,7 +246,11 @@ pub fn before(vk: u32, modified: bool) -> bool {
         return false;
     }
     if Some(anchor) != target() {
-        reset();
+        if matches!(vk, 9 | 13) {
+            cancel();
+        } else {
+            reset();
+        }
         return false;
     }
     match vk {
@@ -257,7 +265,9 @@ pub fn before(vk: u32, modified: bool) -> bool {
             true
         }
         13 if !LIST.with(|l| l.borrow().navigated) => {
-            reset();
+            // Foydalanuvchi taklif tanlamagan: Enter matnga o'tib, so'z chegarasi
+            // konvertatsiyasini ishga tushirishi uchun yadro buferini saqlaymiz.
+            cancel();
             false
         }
         9 | 13 => accept(None),
@@ -293,14 +303,7 @@ fn accept(row: Option<usize>) -> bool {
         return false;
     }
     reset();
-    let same = prefix
-        .chars()
-        .zip(word.chars())
-        .take_while(|(a, b)| a == b)
-        .count();
-    let suffix: String = word.chars().skip(same).collect();
-    let replacement = format!("{suffix} ");
-    let remove = prefix.chars().count() - same;
+    let (remove, replacement) = crate::completion::commit_diff(&prefix, &word);
     let result = inject::send(&[yangi_klaviyatura_core::Output::Replace {
         delete_before: remove,
         text: replacement,

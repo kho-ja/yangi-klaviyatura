@@ -127,6 +127,28 @@ fn clamp_to_screen(x: f64, y: f64, screen: ScreenRect, popup_w: f64, popup_h: f6
     }
 }
 
+/// Gorizontal taklif tasmasi (`strip`) uchun ekran kengligiga mos o‘lcham va ustunlar sonini hisoblaydi.
+///
+/// Kursor koordinatasi olinmagan ilovalarda pastki-markaziy tasma ekran chegarasidan chiqib
+/// ketmasligi uchun maksimal 5 ustun ekran kengligiga qarab qisqartiriladi.
+pub fn strip_dimensions(count: usize, screen_width: f64) -> (f64, f64, usize) {
+    const STRIP_HEIGHT: f64 = 48.0;
+    const MARGIN: f64 = 24.0;
+    const PADDING: f64 = 10.0;
+    const MIN_COL_WIDTH: f64 = 160.0;
+    const IDEAL_COL_WIDTH: f64 = 180.0;
+
+    let n = count.min(5);
+    if n == 0 || !screen_width.is_finite() || screen_width <= MARGIN + PADDING {
+        return (0.0, STRIP_HEIGHT, 0);
+    }
+    let limit = screen_width - MARGIN;
+    let fit = ((limit - PADDING) / MIN_COL_WIDTH).floor().max(1.0) as usize;
+    let cols = fit.min(n);
+    let width = (IDEAL_COL_WIDTH * cols as f64 + PADDING).min(limit);
+    (width, STRIP_HEIGHT, cols)
+}
+
 /// Takliflar oynasining pastki-chap burchagini kursor va barcha ekranlar chegarasiga qarab hisoblaydi.
 pub fn place_popup(
     caret: Option<ScreenRect>,
@@ -229,6 +251,34 @@ pub extern "C" fn yk_ax_caret_to_appkit(
     ax_caret_to_appkit(ax_x, ax_y, ax_w, ax_h, primary_screen_max_y)
 }
 
+/// Objective-C qatlamidan gorizontal taklif tasmasi (`strip`) o‘lchamlarini hisoblaydi.
+///
+/// # Safety
+/// `out_width`, `out_height` va `out_cols` null bo‘lmasa, yaroqli xotiraga ishora qilishi shart.
+#[cfg(target_os = "macos")]
+#[no_mangle]
+pub unsafe extern "C" fn yk_strip_dimensions(
+    count: usize,
+    screen_width: f64,
+    out_width: *mut f64,
+    out_height: *mut f64,
+    out_cols: *mut usize,
+) {
+    let (w, h, cols) = strip_dimensions(count, screen_width);
+    if !out_width.is_null() {
+        // SAFETY: Chaqiruvchi null bo‘lmagan `out_width` yaroqli `f64` ekanini kafolatlaydi.
+        unsafe { *out_width = w };
+    }
+    if !out_height.is_null() {
+        // SAFETY: Chaqiruvchi null bo‘lmagan `out_height` yaroqli `f64` ekanini kafolatlaydi.
+        unsafe { *out_height = h };
+    }
+    if !out_cols.is_null() {
+        // SAFETY: Chaqiruvchi null bo‘lmagan `out_cols` yaroqli `usize` ekanini kafolatlaydi.
+        unsafe { *out_cols = cols };
+    }
+}
+
 /// Objective-C qatlamidan takliflar oynasi o‘rnini hisoblaydi.
 ///
 /// # Safety
@@ -244,16 +294,16 @@ pub unsafe extern "C" fn yk_place_popup(
     popup_w: f64,
     popup_h: f64,
 ) -> Point {
-    // SAFETY: Chaqiruvchi null bo‘lmagan `caret` yaroqli `ScreenRect` ekanini kafolatlaydi.
     let caret = if caret.is_null() {
         None
     } else {
+        // SAFETY: Chaqiruvchi null bo‘lmagan `caret` yaroqli `ScreenRect` ekanini kafolatlaydi.
         Some(unsafe { *caret })
     };
-    // SAFETY: Chaqiruvchi `screen_count` uzunlikdagi yaroqli `ScreenRect` massivini beradi.
     let screens = if screens.is_null() || screen_count == 0 {
         &[]
     } else {
+        // SAFETY: Chaqiruvchi `screen_count` uzunlikdagi yaroqli `ScreenRect` massivini beradi.
         unsafe { std::slice::from_raw_parts(screens, screen_count) }
     };
     place_popup(caret, screens, active_screen, popup_w, popup_h)
@@ -614,5 +664,14 @@ mod tests {
                 height: 32.0,
             }
         );
+    }
+
+    #[test]
+    fn strip_dimensions_fits_columns_and_clamps_to_screen() {
+        assert_eq!(strip_dimensions(5, 1440.0), (910.0, 48.0, 5));
+        assert_eq!(strip_dimensions(3, 1440.0), (550.0, 48.0, 3));
+        // Tor ekranda ustunlar soni 160pt minimal kenglik bo‘yicha qisqaradi.
+        assert_eq!(strip_dimensions(5, 540.0), (516.0, 48.0, 3));
+        assert_eq!(strip_dimensions(0, 1440.0), (0.0, 48.0, 0));
     }
 }

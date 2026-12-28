@@ -1,6 +1,7 @@
 export component Journey inherits Rectangle {
     in property<bool> unavailable;
-    in property<bool> desktop;
+    in property<bool> macos;
+    in property<bool> linux;
     in property<string> shortcut;
     in property<image> waves;
     in property<int> page;
@@ -24,7 +25,6 @@ export component Journey inherits Rectangle {
     Image { x:0px;y:root.height - 240px;width:root.width;height:240px;source:root.waves;image-fit:fill;opacity:root.page==0 ? 1 : 0.48;}
     Text {x:68px;y:29px;text:"Yangi Klaviyatura";color:#fff6df;font-weight:600;font-size:14px;}
     for label[i] in ["","♪"]:Rectangle{
-        visible:!root.desktop || i==0;
         x:parent.width - 120px + i*46px;y:18px;width:36px;height:36px;border-radius:18px;
         border-color:#ffffff44;border-width:1px;background:#ffffff0d;
         if i==0: Path {x:9px;y:9px;width:18px;height:18px;stroke:root.mint;stroke-width:1.6px;commands:"M10 1 Q10 10 19 10 Q10 10 10 19 Q10 10 1 10 Q10 10 10 1 Z";}
@@ -59,7 +59,7 @@ export component Journey inherits Rectangle {
     if page==2:Text{x:0;y:root.cy - 43px;width:parent.width;text:root.flags[0] ? "«O'zbekiston» deb yozing va böş joy qoldiring." : "Klaviatura öçirilgan. " + root.shortcut + " bilan yoqing.";color:white;horizontal-alignment:center;font-size:15px;}
     if page==3:Rectangle{
         x:root.cx - 190px;y:root.cy - 44px;width:380px;height:144px;
-        for title[i] in (root.desktop ? ["Söz takliflari","Til modeli","Klaviatura"] : ["Söz takliflari","Ekran indikatori","Windows bilan işga tuşiriş"]):Rectangle{
+        for title[i] in (root.linux ? ["Söz takliflari","Ekran indikatori","Linux bilan işga tuşiriş"] : root.macos ? ["Söz takliflari","Ekran indikatori","macOS bilan işga tuşiriş"] : ["Söz takliflari","Ekran indikatori","Windows bilan işga tuşiriş"]):Rectangle{
             y:i*48px;width:parent.width;height:48px;
             Text{x:0;text:title;color:#fff6df;font-size:15px;vertical-alignment:center;}
             Rectangle{x:parent.width - 41px;y:12px;width:41px;height:23px;border-radius:12px;background:root.flags[i+3] ? root.mint : #587073;
@@ -67,12 +67,12 @@ export component Journey inherits Rectangle {
             Rectangle{y:47px;width:parent.width;height:1px;background:#ffffff29;}
         }
     }
-    if page==4 && desktop: Rectangle {
+    if page==4 && (macos || linux): Rectangle {
         x:root.cx - 160px;y:root.cy + 46px;width:320px;height:56px;
         background:#ffffff16;border-radius:15px;border-width:1px;border-color:#ffffff30;
         Text{x:92px;width:210px;height:parent.height;text:root.unavailable ? "Accessibility ruxsati kerak" : root.shortcut + "    ·    " + (root.flags[0] ? "Yoqilgan" : "Öçirilgan");vertical-alignment:center;color:white;font-size:14px;}
     }
-    if page==4 && !desktop: Rectangle {
+    if page==4 && !macos && !linux: Rectangle {
         x:root.cx - 160px; y:root.cy + 46px; width:320px; height:56px;
         background:@linear-gradient(100deg,#243039,#20252b,#222831);
         border-radius:7px; border-width:1px; border-color:#ffffff24;

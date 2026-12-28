@@ -1,10 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="${1:-0.3.1}"
-ARCH="${2:-aarch64}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+
+DEFAULT_VERSION="0.2.0"
+if [ -f "$REPO_ROOT/crates/daemon-macos/Cargo.toml" ]; then
+    parsed_version="$(tr -d '\r' < "$REPO_ROOT/crates/daemon-macos/Cargo.toml" | sed -n 's/^version = "\([^"]*\)"/\1/p' | head -n 1 || true)"
+    if [ -n "$parsed_version" ]; then
+        DEFAULT_VERSION="$parsed_version"
+    fi
+fi
+VERSION="${1:-$DEFAULT_VERSION}"
+ARCH="${2:-aarch64}"
 BIN="$REPO_ROOT/target/release/yangi-klaviyatura-macos"
 DATA_DIR="$REPO_ROOT/target/release/data"
 ICON_SRC="$REPO_ROOT/crates/daemon-macos/assets/YangiKlaviyatura.icns"
@@ -106,10 +114,6 @@ cat > "$PAYLOAD/Library/LaunchAgents/uz.yangi-klaviyatura.plist" <<'EOF'
     <true/>
     <key>KeepAlive</key>
     <dict><key>SuccessfulExit</key><false/></dict>
-    <key>StandardOutPath</key>
-    <string>/tmp/yangi-klaviyatura.log</string>
-    <key>StandardErrorPath</key>
-    <string>/tmp/yangi-klaviyatura.err</string>
 </dict>
 </plist>
 EOF

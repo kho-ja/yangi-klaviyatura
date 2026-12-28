@@ -1,142 +1,424 @@
-//! GTK alohida jarayonda ishlaydi. U sekinlashsa, klaviatura kutib qolmaydi.
-use crate::desktop::Desktop;
-use std::{
-    fs, io,
-    os::{fd::OwnedFd, unix::net::UnixDatagram},
-    process::{Child, Command, Stdio},
-    time::{Duration, Instant},
-};
-use yangi_klaviyatura_daemon_common::settings::settings_path;
+//! GTK yordamchi jarayoni bilan JSON/matn UnixDatagram aloqa protokoli.
+//!
+//! Paket formatlash va kiruvchi buyruqlarni tahlil qilish platformadan mustaqil —
+//! macOS va Windows'da ham test qilinadi. `Panel` jarayon boshqaruvi faqat Linux'da.
 
-pub fn load() -> String {
-    match fs::read_to_string(settings_path().with_file_name("desktop-linux.conf")) {
-        Ok(s) => s,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
-        Err(e) => {
-            eprintln!("Sozlamalar: {e}");
-            String::new()
+#![allow(dead_code)]
+
+use crate::desktop::Desktop;
+use yangi_klaviyatura_core::Output;
+
+/// Yordamchi jarayondan (`panel.py`) keladigan buyruqlar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HelperCommand<'a> {
+    Focus {
+        editable: bool,
+        password: bool,
+        app_id: &'a str,
+    },
+    Shown(u64),
+    Accept(usize),
+    Toggle(&'a str),
+    Exception(&'a str),
+    Seen,
+    Quit,
+}
+
+/// JSON satri uchun maxsus belgilarni qochiradi.
+pub fn json_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
         }
     }
-}
-fn save(data: String) -> io::Result<()> {
-    use std::io::Write;
-    let path = settings_path().with_file_name("desktop-linux.conf");
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
-    let mut file = fs::File::create_new(&tmp)?;
-    file.write_all(data.as_bytes())?;
-    file.sync_all()?;
-    fs::rename(tmp, path)
+    out.push('"');
+    out
 }
 
-pub struct Panel {
-    socket: UnixDatagram,
-    child: Child,
-    focus: Option<Instant>,
-    epoch: u64,
-    dirty: bool,
+/// Daemon → Helper `state` JSON paketini yaratadi.
+pub fn encode_state(d: &Desktop) -> String {
+    let exceptions = d
+        .exceptions
+        .iter()
+        .map(|e| json_escape(e))
+        .collect::<Vec<_>>()
+        .join(",");
+    format!(
+        "{{\"t\":\"state\",\"active\":{},\"old\":{},\"suggest\":{},\"model\":{},\"indicator\":{},\"sound\":{},\"still\":{},\"autostart\":{},\"auto_capitalize\":{},\"excluded\":{},\"has_model\":{},\"has_dict\":{},\"error\":{},\"version\":{},\"fallback\":{},\"exceptions\":[{exceptions}]}}",
+        d.state.enabled,
+        d.old,
+        d.suggest,
+        d.state.engine.model_enabled(),
+        d.indicator,
+        d.sound,
+        d.still,
+        d.autostart,
+        d.auto_capitalize,
+        d.is_excluded(),
+        d.has_model,
+        d.has_dictionary,
+        d.error,
+        json_escape(env!("CARGO_PKG_VERSION")),
+        json_escape(&d.fallback_summary),
+    )
 }
-impl Panel {
-    pub fn start() -> io::Result<Self> {
-        let (socket, peer) = UnixDatagram::pair()?;
-        socket.set_nonblocking(true)?;
-        let child = Command::new("/usr/bin/python3")
-            .args(["-I", "-c", include_str!("panel.py")])
-            .arg(std::env::current_exe()?)
-            .stdin(Stdio::from(OwnedFd::from(peer)))
-            .spawn()?;
-        Ok(Self {
-            socket,
-            child,
-            focus: None,
-            epoch: 0,
-            dirty: true,
-        })
+
+/// Daemon → Helper `popup` JSON paketini yaratadi (`selected: -1` — `Tab` belgisi, `0..4` — `Enter`).
+pub fn encode_popup(d: &Desktop) -> String {
+    let (page, rel) = d.visible_page();
+    let selected: i8 = rel.and_then(|i| i8::try_from(i).ok()).unwrap_or(-1);
+    let words = page
+        .iter()
+        .map(|w| json_escape(w))
+        .collect::<Vec<_>>()
+        .join(",");
+    format!(
+        "{{\"t\":\"popup\",\"rev\":{},\"selected\":{selected},\"words\":[{words}]}}",
+        d.revision
+    )
+}
+
+/// Daemon → Helper `osd` JSON paketini yaratadi.
+pub fn encode_osd(kind: &str) -> String {
+    format!("{{\"t\":\"osd\",\"kind\":{}}}", json_escape(kind))
+}
+
+/// Daemon → Helper boshqaruv paketini (`welcome`, `settings`, `quit`) yaratadi.
+pub fn encode_control(kind: &str) -> String {
+    format!("{{\"t\":{}}}", json_escape(kind))
+}
+
+/// Helper → Daemon matn buyrug'ini tahlil qiladi.
+pub fn parse_helper_command(msg: &str) -> Option<HelperCommand<'_>> {
+    let msg = msg.trim();
+    if msg.is_empty() {
+        return None;
     }
-    pub fn editable(&self) -> bool {
-        self.focus
-            .is_some_and(|t| t.elapsed() < Duration::from_millis(350))
+    if msg == "quit" {
+        return Some(HelperCommand::Quit);
     }
-    pub fn command(&mut self, d: &mut Desktop, cmd: &str) {
-        if d.command(cmd) {
-            self.dirty = true;
-            if let Err(e) = save(d.settings()) {
-                eprintln!("Saqlanmadi: {e}");
+    if msg == "seen" {
+        return Some(HelperCommand::Seen);
+    }
+    if let Some(rest) = msg.strip_prefix("focus ") {
+        let mut parts = rest.splitn(3, ' ');
+        let editable = parts.next()? == "1";
+        let password = parts.next()? == "1";
+        let app_id = parts.next().unwrap_or("").trim();
+        return Some(HelperCommand::Focus {
+            editable,
+            password,
+            app_id,
+        });
+    }
+    if let Some(rest) = msg.strip_prefix("shown ") {
+        return rest.trim().parse::<u64>().ok().map(HelperCommand::Shown);
+    }
+    if let Some(rest) = msg.strip_prefix("accept ") {
+        return rest.trim().parse::<usize>().ok().map(HelperCommand::Accept);
+    }
+    if let Some(rest) = msg.strip_prefix("toggle ") {
+        let target = rest.trim();
+        return (!target.is_empty()).then_some(HelperCommand::Toggle(target));
+    }
+    if let Some(rest) = msg.strip_prefix("exception ") {
+        let app_id = rest.trim();
+        return (!app_id.is_empty()).then_some(HelperCommand::Exception(app_id));
+    }
+    // Orqaga moslik: eski yordamchi to'g'ridan-to'g'ri `power`/`alphabet` yuborishi mumkin.
+    if matches!(
+        msg,
+        "power"
+            | "alphabet"
+            | "suggest"
+            | "model"
+            | "indicator"
+            | "sound"
+            | "still"
+            | "autostart"
+            | "auto_capitalize"
+    ) {
+        return Some(HelperCommand::Toggle(msg));
+    }
+    None
+}
+
+/// `Panel::poll` qaytargan natija: davom etish bayrog'i va sichqoncha tanlovi buyruqlari.
+#[derive(Debug, Default)]
+pub struct PollOutcome {
+    pub running: bool,
+    pub outputs: Vec<Output>,
+}
+
+#[cfg(target_os = "linux")]
+mod linux_panel {
+    use super::*;
+    use std::io;
+    use std::os::fd::OwnedFd;
+    use std::os::unix::net::UnixDatagram;
+    use std::process::{Child, Command, Stdio};
+    use yangi_klaviyatura_daemon_common::settings::{persist_auto_capitalize, settings_path};
+
+    use crate::settings::{save_prefs, sync_autostart};
+
+    /// GTK yordamchi jarayoni va u bilan bog'lanish soketi.
+    pub struct Panel {
+        socket: UnixDatagram,
+        child: Child,
+        password: bool,
+        state_dirty: bool,
+        popup_dirty: bool,
+    }
+
+    impl Panel {
+        /// `panel.py` yordamchi jarayonini alohida jarayonda ishga tushiradi.
+        pub fn start(show_welcome: bool) -> io::Result<Self> {
+            let (socket, peer) = UnixDatagram::pair()?;
+            socket.set_nonblocking(true)?;
+            let child = Command::new("/usr/bin/python3")
+                .args(["-I", "-c", include_str!("panel.py")])
+                .arg(std::env::current_exe()?)
+                .stdin(Stdio::from(OwnedFd::from(peer)))
+                .spawn()?;
+            let panel = Self {
+                socket,
+                child,
+                password: false,
+                state_dirty: true,
+                popup_dirty: true,
+            };
+            if show_welcome {
+                panel.send_raw(&encode_control("welcome"));
+            }
+            Ok(panel)
+        }
+
+        /// Fokus parol maydonida ekanligini qaytaradi (AT-SPI fail-open: faqat parol bloklaydi).
+        pub fn is_password(&self) -> bool {
+            self.password
+        }
+
+        fn send_raw(&self, payload: &str) -> bool {
+            self.socket.send(payload.as_bytes()).is_ok()
+        }
+
+        /// Mode OSD xabarini yuboradi (`error` bundan mustasno, `indicator` o'chiq bo'lsa yubormaydi).
+        pub fn show_osd(&self, d: &Desktop, kind: &str) {
+            if d.indicator || kind == "error" {
+                let _ = self.send_raw(&encode_osd(kind));
             }
         }
-    }
-    pub fn poll(&mut self, d: &mut Desktop) -> bool {
-        if !matches!(self.child.try_wait(), Ok(None)) {
-            eprintln!("GTK yordamchisi to'xtadi");
-            return false;
+
+        /// Bitta buyruqni bajaradi, sozlamalarni saqlaydi va kerak bo'lsa OSD ko'rsatadi.
+        pub fn command(&mut self, d: &mut Desktop, cmd: &str) {
+            if !d.command(cmd) {
+                return;
+            }
+            self.state_dirty = true;
+            self.popup_dirty = true;
+            if let Err(e) = save_prefs(&d.prefs()) {
+                eprintln!("[yangi-klaviyatura] sozlamalar saqlanmadi: {e}");
+            }
+            if cmd == "auto_capitalize" {
+                if let Err(e) = persist_auto_capitalize(&settings_path(), d.auto_capitalize) {
+                    eprintln!("[yangi-klaviyatura] auto_capitalize saqlanmadi: {e}");
+                }
+            }
+            if cmd == "autostart" {
+                if let Err(e) = sync_autostart(d.autostart) {
+                    eprintln!("[yangi-klaviyatura] autostart yangilanmadi: {e}");
+                }
+            }
+            if matches!(cmd, "power" | "alphabet") {
+                self.show_osd(d, d.osd_kind());
+            }
         }
-        if self.focus.is_some() && !self.editable() {
-            self.focus = None;
-            d.reset();
-            self.dirty = true;
-        }
-        let mut buf = [0; 64];
-        while let Ok(n) = self.socket.recv(&mut buf) {
-            let Ok(msg) = std::str::from_utf8(&buf[..n]) else {
-                continue;
+
+        /// Yordamchidan kelgan barcha xabarlarni o'qiydi va holatni yangilaydi.
+        pub fn poll(&mut self, d: &mut Desktop) -> PollOutcome {
+            let mut out = PollOutcome {
+                running: true,
+                outputs: Vec::new(),
             };
-            match msg {
-                "quit" => return false,
-                _ if msg.starts_with("focus ") => {
-                    let Ok(epoch) = msg[6..].parse() else {
-                        continue;
-                    };
-                    self.epoch = epoch;
-                    d.reset();
-                    self.focus = Some(Instant::now());
-                    self.dirty = true;
-                }
-                "blur" => {
-                    d.reset();
-                    self.epoch = 0;
-                    self.focus = None;
-                    self.dirty = true;
-                }
-                _ if msg.starts_with("alive ") => {
-                    if msg[6..].parse::<u64>().ok() == Some(self.epoch) {
-                        self.focus = Some(Instant::now());
+            if !matches!(self.child.try_wait(), Ok(None)) {
+                eprintln!("[yangi-klaviyatura] GTK yordamchisi to'xtadi");
+                out.running = false;
+                return out;
+            }
+            let mut buf = [0u8; 512];
+            while let Ok(n) = self.socket.recv(&mut buf) {
+                let Ok(msg) = std::str::from_utf8(&buf[..n]) else {
+                    continue;
+                };
+                let Some(cmd) = parse_helper_command(msg) else {
+                    continue;
+                };
+                match cmd {
+                    HelperCommand::Quit => {
+                        out.running = false;
+                        return out;
+                    }
+                    HelperCommand::Focus {
+                        editable: _,
+                        password,
+                        app_id,
+                    } => {
+                        let prev_excluded = d.is_excluded();
+                        self.password = password;
+                        if !app_id.is_empty() && d.set_active_app(app_id) {
+                            self.state_dirty = true;
+                            self.popup_dirty = true;
+                        }
+                        if password {
+                            d.reset();
+                            self.popup_dirty = true;
+                        }
+                        if !prev_excluded && d.is_excluded() {
+                            self.show_osd(d, "excluded");
+                        }
+                    }
+                    HelperCommand::Shown(rev) => {
+                        d.mark_shown(rev);
+                    }
+                    HelperCommand::Accept(index) => {
+                        if let Some(outputs) = d.accept_visible(index) {
+                            out.outputs.extend(outputs);
+                            self.popup_dirty = true;
+                        }
+                    }
+                    HelperCommand::Toggle(target) => {
+                        self.command(d, target);
+                    }
+                    HelperCommand::Exception(app_id) => {
+                        if d.toggle_exception(app_id) {
+                            self.state_dirty = true;
+                            self.popup_dirty = true;
+                            if let Err(e) = save_prefs(&d.prefs()) {
+                                eprintln!("[yangi-klaviyatura] istisnolar saqlanmadi: {e}");
+                            }
+                        }
+                    }
+                    HelperCommand::Seen => {
+                        self.command(d, "seen");
                     }
                 }
-                _ if msg.starts_with("shown ") => d.shown = msg[6..].parse().ok(),
-                _ => self.command(d, msg),
+            }
+            self.refresh(d);
+            out
+        }
+
+        /// O'zgargan holat va taklif paketlarini yordamchiga yuboradi.
+        pub fn refresh(&mut self, d: &Desktop) {
+            if self.state_dirty {
+                self.state_dirty = !self.send_raw(&encode_state(d));
+            }
+            if self.popup_dirty {
+                self.popup_dirty = !self.send_raw(&encode_popup(d));
             }
         }
-        self.refresh(d);
-        true
-    }
-    pub fn refresh(&mut self, d: &Desktop) {
-        if !self.dirty {
-            return;
+
+        /// Taklif oynasi yangilanganda yordamchiga darhol xabar yuboradi.
+        pub fn update_popup(&mut self, d: &Desktop) {
+            self.popup_dirty = true;
+            self.refresh(d);
         }
-        let packet = format!(
-            "{} {} {} {} {} {} {} {} {}",
-            d.state.enabled as u8,
-            d.old as u8,
-            d.suggest as u8,
-            d.state.engine.model_enabled() as u8,
-            d.seen as u8,
-            d.revision,
-            d.selected,
-            self.epoch,
-            d.words.join(" ")
-        );
-        self.dirty = self.socket.send(packet.as_bytes()).is_err();
+
+        /// Holat va takliflarni majburiy qayta yuboradi.
+        pub fn update_all(&mut self, d: &Desktop) {
+            self.state_dirty = true;
+            self.popup_dirty = true;
+            self.refresh(d);
+        }
     }
-    pub fn update(&mut self, d: &Desktop) {
-        self.dirty = true;
-        self.refresh(d);
+
+    impl Drop for Panel {
+        fn drop(&mut self) {
+            let _ = self.send_raw(&encode_control("quit"));
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
     }
 }
-impl Drop for Panel {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+
+#[cfg(target_os = "linux")]
+pub use linux_panel::Panel;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::DesktopPrefs;
+    use yangi_klaviyatura_daemon_common::action::DaemonState;
+
+    #[test]
+    fn encodes_state_popup_and_osd_json_cleanly() {
+        let mut d = Desktop::new(
+            DaemonState::new(),
+            None,
+            DesktopPrefs {
+                exceptions: vec!["org.gnome.terminal".into()],
+                ..DesktopPrefs::default()
+            },
+            true,
+            true,
+            "Shift+X → ş".into(),
+        );
+        d.words = vec!["özbek".into(), "özbekiston".into()];
+        let state_json = encode_state(&d);
+        assert!(state_json.contains("\"t\":\"state\""));
+        assert!(state_json.contains("\"active\":true"));
+        assert!(state_json.contains("\"auto_capitalize\":true"));
+        assert!(state_json.contains("\"has_model\":true"));
+        assert!(state_json.contains("\"has_dict\":false"));
+        assert!(state_json.contains("\"exceptions\":[\"org.gnome.terminal\"]"));
+        assert!(state_json.contains("\"fallback\":\"Shift+X → ş\""));
+
+        let popup_json = encode_popup(&d);
+        assert!(popup_json.contains("\"t\":\"popup\""));
+        assert!(popup_json.contains("\"selected\":-1"));
+        assert!(popup_json.contains("\"words\":[\"özbek\",\"özbekiston\"]"));
+
+        assert_eq!(encode_osd("active_old"), "{\"t\":\"osd\",\"kind\":\"active_old\"}");
+        assert_eq!(encode_control("welcome"), "{\"t\":\"welcome\"}");
+    }
+
+    #[test]
+    fn parses_all_helper_commands() {
+        assert_eq!(
+            parse_helper_command("focus 1 0 org.gnome.TextEditor"),
+            Some(HelperCommand::Focus {
+                editable: true,
+                password: false,
+                app_id: "org.gnome.TextEditor",
+            })
+        );
+        assert_eq!(
+            parse_helper_command("focus 0 1"),
+            Some(HelperCommand::Focus {
+                editable: false,
+                password: true,
+                app_id: "",
+            })
+        );
+        assert_eq!(parse_helper_command("shown 42"), Some(HelperCommand::Shown(42)));
+        assert_eq!(parse_helper_command("accept 2"), Some(HelperCommand::Accept(2)));
+        assert_eq!(
+            parse_helper_command("toggle auto_capitalize"),
+            Some(HelperCommand::Toggle("auto_capitalize"))
+        );
+        assert_eq!(
+            parse_helper_command("exception firefox"),
+            Some(HelperCommand::Exception("firefox"))
+        );
+        assert_eq!(parse_helper_command("seen"), Some(HelperCommand::Seen));
+        assert_eq!(parse_helper_command("quit"), Some(HelperCommand::Quit));
+        assert_eq!(parse_helper_command("invalid"), None);
     }
 }

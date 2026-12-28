@@ -17,3 +17,8 @@ release/
 
 # Eval probe natijalari (vaqtinchalik: `?` satrlar uchun)
 *.actual.tsv
+
+# Python bytecode
+__pycache__/
+*.pyc
+

@@ -32,7 +32,7 @@ Windows Desktop Preview
   1. **System Settings → Privacy & Security → Accessibility** → **`Yangi O'zbek Klaviaturasi`** ni **ON** qiling *(ro'yxatda yo'q bo'lsa `+` bosib **Applications** papkasidan tanlang)*.
   2. **System Settings → Privacy & Security → Input Monitoring** → agar **`Yangi O'zbek Klaviaturasi`** ko'rinsa, uni ham **ON** qiling.
   3. Ruxsat yoqilgach **2 soniya** ichida klaviatura o'zi avtomatik faollashadi.
-- Yoqib-o'chirish: **`Ctrl + Option + Y`** | Batafsil: [`docs/install-macos.md`](docs/install-macos.md)
+- Yoqib-o'chirish: **`Ctrl + Option + Y`** | Yozuvni almashtirish: **`Ctrl + Option + L`** | Batafsil: [`docs/install-macos.md`](docs/install-macos.md)
 
 ### Linux (`evdev + uinput`, Wayland & X11)
 - **Ubuntu / Debian / Mint:** `yangi-klaviyatura_<versiya>_amd64.deb` faylini yuklab olib ikki marta bosing (yoki `sudo apt install ./yangi-klaviyatura_*.deb`).
@@ -57,7 +57,7 @@ Ikki qatlam:
 
 `sh`/`ch` uchun zaxira — sozlanuvchi **shift-qoida** (Savodxon uslubida).
 
-Yoqib-o'chirish: **`Ctrl+Alt+Y`** yoki tray ikonkasi (ikkalasi, config'da o'zgaradi).
+Yoqib-o'chirish: **`Ctrl+Alt+Y`** (Windows/Linux) yoki **`Ctrl+Option+Y`** (macOS) hamda tray / menu bar ikonkasi. Yangi alifbo va eski yozuv o'rtasida almashtirish: **`Ctrl+Alt+L`** (Windows) yoki **`Ctrl+Option+L`** (macOS).
 
 ## Hozirgi holat
 

@@ -67,7 +67,7 @@ pub fn show_menu(hwnd: HWND, enabled: bool, model_enabled: bool) {
         if crate::popup::available() {
             for (id, label, checked) in [
                 (CMD_SUGGEST, "Söz takliflari", crate::popup::enabled()),
-                (CMD_OLD, "Eski alifbo", crate::popup::old()),
+                (CMD_OLD, "Eski yozuv", crate::popup::old()),
             ] {
                 let text = wide(label);
                 let flags = if checked {
@@ -129,7 +129,7 @@ pub fn status(enabled: bool) -> (usize, &'static str) {
     } else if cfg!(feature = "desktop") && !crate::popup::available() {
         (105, "Söz takliflari işlamayapti")
     } else if crate::popup::old() {
-        (103, "Faol · eski alifbo")
+        (103, "Faol · eski yozuv")
     } else {
         (101, "Faol · yangi alifbo")
     }
@@ -186,4 +186,21 @@ fn data(hwnd: HWND, enabled: bool) -> NOTIFYICONDATAW {
 
 fn wide(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(Some(0)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn status_labels_follow_glossary() {
+        // GLOSSARY.md bo'yicha "eski alifbo" atamasi taqiqlangan ("eski yozuv" ishlatiladi).
+        for enabled in [false, true] {
+            let (_, label) = status(enabled);
+            assert!(
+                !label.to_lowercase().contains("eski alifbo"),
+                "taqiqlangan atama: {label}"
+            );
+        }
+    }
 }

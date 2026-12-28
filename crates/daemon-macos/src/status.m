@@ -1,9 +1,12 @@
 #import <AppKit/AppKit.h>
 #import <Carbon/Carbon.h>
 #import <ApplicationServices/ApplicationServices.h>
-#import <math.h>
-#import <stdbool.h>
-#import <stdint.h>
+#include <math.h>
+#include <signal.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <unistd.h>
+#include "sounds.h"
 
 typedef struct {
     double x;
@@ -69,6 +72,7 @@ extern bool yk_popup_frame(
     const char *const *words,
     size_t count,
     int32_t selected,
+    bool strip,
     uint8_t scale,
     uint8_t *out,
     size_t len
@@ -85,10 +89,22 @@ extern bool yk_render_settings(
     uint8_t *out,
     size_t len
 );
+extern bool yk_render_tray_menu(
+    int32_t hover,
+    bool power,
+    bool suggest,
+    bool has_dictionary,
+    bool excluded,
+    bool unavailable,
+    uint8_t scale,
+    uint8_t *out,
+    size_t len
+);
 extern void yk_journey_frame(
     uint8_t page,
     uint32_t tick,
-    uint8_t bits,
+    uint16_t bits,
+    int8_t last_toggle,
     uint8_t scale,
     uint8_t *out,
     size_t len
@@ -98,21 +114,42 @@ extern void yk_accept_suggestion(int32_t index);
 extern bool yk_get_auto_capitalize(void);
 extern void yk_set_auto_capitalize(bool enabled);
 extern size_t yk_fallback_keys_summary(char *out, size_t len);
+extern bool yk_has_model(void);
+extern bool yk_has_dictionary(void);
+extern const char *yk_app_version(void);
+extern void yk_verify_tap(void);
+
+@interface YKTrayPanel : NSPanel
+@end
+
+@interface YKTrayMenuView : NSView
+@property (nonatomic, assign) NSInteger hover;
+@property (nonatomic, strong) NSBitmapImageRep *cachedRep;
+@end
 
 @class YKPopupView;
+@class YKIndicatorView;
 @class YKSettings;
 @class YKJourney;
 @class YKMenu;
 
 static NSUserDefaults *prefs;
 static NSStatusItem *item;
-static NSMenuItem *permission, *reason, *hint, *retryItem;
+static YKTrayPanel *trayPanel;
+static YKTrayMenuView *trayView;
+static id trayOutsideMonitor;
+static id trayLocalMonitor;
 static void (^checkPermission)(void);
 static BOOL ready, trusted;
 static NSPanel *panel;
 static YKPopupView *strip;
 static NSBitmapImageRep *popupCachedRep;
 static uint64_t revision, displayed;
+static NSPanel *indicatorPanel;
+static YKIndicatorView *indicatorView;
+static NSTimer *indicatorTimer;
+static NSTimeInterval indicatorBegan;
+static NSSound *activeSound;
 static NSWindow *welcome, *settings;
 static NSTextField *trial;
 static AXUIElementRef systemAX, previous;
@@ -120,6 +157,9 @@ static NSMutableSet<NSNumber *> *axEnabledPids;
 static uint64_t generation = 1;
 static NSArray<NSString *> *keys;
 static YKMenu *controller;
+
+static BOOL queryAXCaretRect(AXUIElementRef element, CGRect *outRect);
+void yk_show_indicator(int32_t kind);
 
 // AX focus/eligibility cache (150 ms TTL, invalidated immediately on focus/mouse/pref changes).
 static const NSTimeInterval kAXCacheTTL = 0.15;
@@ -137,12 +177,19 @@ static BOOL excluded(void) {
     return bundle && [[prefs stringArrayForKey:@"exceptions"] containsObject:bundle];
 }
 
-static uint8_t preferenceBits(void) {
-    uint8_t bits = ready ? 0 : 32;
-    for (NSUInteger i = 0; i < keys.count; i++) {
-        if ([prefs boolForKey:keys[i]]) bits |= 1 << i;
-    }
-    return bits;
+static void stopSound(void) {
+    [activeSound stop];
+    activeSound = nil;
+}
+
+static void playSound(BOOL intro) {
+    if (![prefs boolForKey:@"sound"]) return;
+    [activeSound stop];
+    const uint8_t *bytes = intro ? yk_intro_wav : yk_tap_wav;
+    size_t len = intro ? yk_intro_wav_len : yk_tap_wav_len;
+    NSData *data = [NSData dataWithBytesNoCopy:(void *)bytes length:len freeWhenDone:NO];
+    activeSound = [[NSSound alloc] initWithData:data];
+    [activeSound play];
 }
 
 static uint64_t scopeBits(uint64_t gen) {
@@ -190,8 +237,60 @@ static NSString *userLaunchAgentPlistPath(void) {
         @"Library/LaunchAgents/uz.yangi-klaviyatura.user.plist"];
 }
 
+static BOOL hasSystemLaunchAgent(void) {
+    return [NSFileManager.defaultManager fileExistsAtPath:systemLaunchAgentPlistPath()];
+}
+
+static BOOL runLaunchctl(NSArray<NSString *> *args, NSString * __autoreleasing *outStr, NSString * __autoreleasing *errStr) {
+    NSTask *task = [NSTask new];
+    task.executableURL = [NSURL fileURLWithPath:@"/bin/launchctl"];
+    task.arguments = args;
+    NSPipe *outPipe = [NSPipe pipe];
+    NSPipe *errPipe = [NSPipe pipe];
+    task.standardOutput = outPipe;
+    task.standardError = errPipe;
+    NSError *err = nil;
+    if (![task launchAndReturnError:&err]) {
+        if (errStr) *errStr = err.localizedDescription ?: @"launchctl ishga tushmadi";
+        return NO;
+    }
+    [task waitUntilExit];
+    NSData *outData = [outPipe.fileHandleForReading readDataToEndOfFile];
+    NSData *errData = [errPipe.fileHandleForReading readDataToEndOfFile];
+    if (outStr) *outStr = [[NSString alloc] initWithData:outData encoding:NSUTF8StringEncoding] ?: @"";
+    if (errStr) *errStr = [[NSString alloc] initWithData:errData encoding:NSUTF8StringEncoding] ?: @"";
+    return task.terminationStatus == 0;
+}
+
+static void showAutostartErrorAlert(NSString *detail) {
+    NSLog(@"Yangi: avtomatik ishga tushirish xatosi: %@", detail);
+    NSAlert *alert = [NSAlert new];
+    alert.alertStyle = NSAlertStyleWarning;
+    alert.messageText = @"Avtomatik işga tuşiriş özgartirilmadi";
+    alert.informativeText = detail.length > 0 ? detail : @"LaunchAgent sozlamasini yangilab bölmadi.";
+    [alert addButtonWithTitle:@"OK"];
+    [alert runModal];
+}
+
 static BOOL launchAgentEnabled(void) {
-    NSString *path = isSystemBundleInstall() ? systemLaunchAgentPlistPath() : userLaunchAgentPlistPath();
+    if (isSystemBundleInstall() && hasSystemLaunchAgent()) {
+        NSString *domain = [NSString stringWithFormat:@"gui/%u", (unsigned int)getuid()];
+        NSString *out = nil;
+        if (runLaunchctl(@[@"print-disabled", domain], &out, NULL) && out.length > 0) {
+            if ([out containsString:@"\"uz.yangi-klaviyatura\" => disabled"] ||
+                [out containsString:@"\"uz.yangi-klaviyatura\" => true"]) {
+                return NO;
+            }
+            if ([out containsString:@"\"uz.yangi-klaviyatura\" => enabled"] ||
+                [out containsString:@"\"uz.yangi-klaviyatura\" => false"]) {
+                return YES;
+            }
+        }
+        NSDictionary *dict = [NSDictionary dictionaryWithContentsOfFile:systemLaunchAgentPlistPath()];
+        id val = dict[@"RunAtLoad"];
+        return [val respondsToSelector:@selector(boolValue)] ? [val boolValue] : NO;
+    }
+    NSString *path = userLaunchAgentPlistPath();
     NSDictionary *dict = [NSDictionary dictionaryWithContentsOfFile:path];
     if (!dict) return NO;
     id val = dict[@"RunAtLoad"];
@@ -199,29 +298,13 @@ static BOOL launchAgentEnabled(void) {
 }
 
 static void setLaunchAgentEnabled(BOOL enabled) {
-    if (isSystemBundleInstall()) {
-        NSString *sysPath = systemLaunchAgentPlistPath();
-        if (![NSFileManager.defaultManager isWritableFileAtPath:sysPath]) {
-            NSLog(@"Yangi: /Applications o'rnatmasi uchun tizim LaunchAgent (%@) faqat administrator huquqi bilan o'zgartiriladi; takroriy user plist yaratilmadi.", sysPath);
-            return;
-        }
-        NSMutableDictionary *sysDict = [[NSDictionary dictionaryWithContentsOfFile:sysPath] mutableCopy];
-        if (!sysDict) {
-            NSLog(@"Yangi: tizim LaunchAgent fayli o'qilmadi: %@", sysPath);
-            return;
-        }
-        sysDict[@"RunAtLoad"] = @(enabled);
-        NSError *err = nil;
-        NSData *xml = [NSPropertyListSerialization dataWithPropertyList:sysDict
-                                                                 format:NSPropertyListXMLFormat_v1_0
-                                                                options:0
-                                                                  error:&err];
-        if (!xml) {
-            NSLog(@"Yangi: tizim LaunchAgent serializatsiya xatosi: %@", err);
-            return;
-        }
-        if (![xml writeToFile:sysPath options:NSDataWritingAtomic error:&err]) {
-            NSLog(@"Yangi: tizim LaunchAgent yozilmadi (%@): %@", sysPath, err);
+    if (isSystemBundleInstall() && hasSystemLaunchAgent()) {
+        NSString *target = [NSString stringWithFormat:@"gui/%u/uz.yangi-klaviyatura", (unsigned int)getuid()];
+        NSString *errText = nil;
+        if (!runLaunchctl(@[enabled ? @"enable" : @"disable", target], NULL, &errText)) {
+            showAutostartErrorAlert(errText.length > 0 ? errText :
+                [NSString stringWithFormat:@"launchctl %@ %@ muvaffaqiyatsiz tugadi.",
+                    enabled ? @"enable" : @"disable", target]);
         }
         return;
     }
@@ -233,7 +316,8 @@ static void setLaunchAgentEnabled(BOOL enabled) {
                                  withIntermediateDirectories:YES
                                                   attributes:nil
                                                        error:&err]) {
-        NSLog(@"Yangi: LaunchAgents katalogi yaratilmadi (%@): %@", dir, err);
+        showAutostartErrorAlert([NSString stringWithFormat:@"LaunchAgents katalogi yaratilmadi (%@): %@",
+            dir, err.localizedDescription ?: @"noma’lum xato"]);
         return;
     }
     NSMutableDictionary *dict = [[NSDictionary dictionaryWithContentsOfFile:path] mutableCopy];
@@ -265,11 +349,13 @@ static void setLaunchAgentEnabled(BOOL enabled) {
                                                             options:0
                                                               error:&err];
     if (!xml) {
-        NSLog(@"Yangi: LaunchAgent plist yaratilmadi: %@", err);
+        showAutostartErrorAlert([NSString stringWithFormat:@"LaunchAgent plist yaratilmadi: %@",
+            err.localizedDescription ?: @"noma’lum xato"]);
         return;
     }
     if (![xml writeToFile:path options:NSDataWritingAtomic error:&err]) {
-        NSLog(@"Yangi: LaunchAgent yozilmadi (%@): %@", path, err);
+        showAutostartErrorAlert([NSString stringWithFormat:@"LaunchAgent yozilmadi (%@): %@",
+            path, err.localizedDescription ?: @"noma’lum xato"]);
     }
 }
 
@@ -286,44 +372,202 @@ static void loadIcon(const uint8_t *bytes, size_t count) {
     loadedIcon = image.valid ? image : nil;
 }
 
-static void setIcon(YKIcon icon, NSString *description) {
+static NSImage *ensureIcon(YKIcon icon) {
+    if (icon >= YKIconCount) return nil;
     if (!icons[icon]) {
         loadedIcon = nil;
         yk_icon(icon, loadIcon);
         icons[icon] = loadedIcon;
         loadedIcon = nil;
     }
-    item.button.image = icons[icon];
-    item.button.title = icons[icon] ? @"" : @"Ö!";
-    item.button.toolTip = description;
-    item.button.accessibilityLabel = [@"Yangi Klaviyatura · " stringByAppendingString:description];
+    return icons[icon];
+}
+
+static void setIcon(YKIcon icon, NSString *description) {
+    NSImage *img = ensureIcon(icon);
+    item.button.image = img;
+    item.button.title = img ? @"" : @"Ö!";
+    NSString *full = [NSString stringWithFormat:@"Yangi Klaviyatura · %@ · Ctrl+Option+Y", description];
+    item.button.toolTip = full;
+    item.button.accessibilityLabel = full;
+}
+
+@interface YKIndicatorView : NSView
+@property (nonatomic, strong) NSImage *iconImage;
+@property (nonatomic, copy) NSString *labelText;
+@end
+
+@implementation YKIndicatorView
+- (BOOL)isOpaque { return NO; }
+- (void)drawRect:(NSRect)dirtyRect {
+    NSRect bounds = self.bounds;
+    CGFloat radius = bounds.size.height / 2.0;
+    NSBezierPath *pill = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(bounds, 0.5, 0.5)
+                                                         xRadius:radius
+                                                         yRadius:radius];
+    [[NSColor colorWithSRGBRed:0x20 / 255.0 green:0x28 / 255.0 blue:0x30 / 255.0 alpha:0.96] setFill];
+    [pill fill];
+    [[NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.14] setStroke];
+    pill.lineWidth = 1.0;
+    [pill stroke];
+
+    if (self.iconImage) {
+        [self.iconImage drawInRect:NSMakeRect(11.0, (bounds.size.height - 22.0) / 2.0, 22.0, 22.0)
+                          fromRect:NSZeroRect
+                         operation:NSCompositingOperationSourceOver
+                          fraction:1.0];
+    }
+    if (self.labelText.length > 0) {
+        NSDictionary *attrs = @{
+            NSFontAttributeName: [NSFont systemFontOfSize:14.0 weight:NSFontWeightSemibold],
+            NSForegroundColorAttributeName: NSColor.whiteColor,
+        };
+        NSSize sz = [self.labelText sizeWithAttributes:attrs];
+        CGFloat y = floor((bounds.size.height - sz.height) / 2.0);
+        [self.labelText drawAtPoint:NSMakePoint(43.0, y) withAttributes:attrs];
+    }
+}
+@end
+
+static void hideIndicator(void) {
+    [indicatorTimer invalidate];
+    indicatorTimer = nil;
+    [indicatorPanel orderOut:nil];
+}
+
+static int32_t currentIndicatorKind(void) {
+    if (![prefs boolForKey:@"power"]) return 2;
+    if (excluded()) return 3;
+    return [prefs boolForKey:@"old"] ? 1 : 0;
+}
+
+static void showIndicatorOnMain(int32_t kind) {
+    if (![prefs boolForKey:@"indicator"]) {
+        hideIndicator();
+        return;
+    }
+    YKIcon icon = YKActive;
+    NSString *text = nil;
+    switch (kind) {
+        case 0: icon = YKActive; text = @"Faol · yangi alifbo"; break;
+        case 1: icon = YKOld; text = @"Faol · eski yozuv"; break;
+        case 2: icon = YKOff; text = @"Öçirildi"; break;
+        case 3: icon = YKException; text = @"Bu ilovada öçirilgan"; break;
+        case 4: icon = YKError; text = @"Matnni kiritişda xato"; break;
+        default: return;
+    }
+    if (!indicatorPanel) {
+        indicatorPanel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 200, 42)
+            styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+            backing:NSBackingStoreBuffered defer:NO];
+        indicatorPanel.level = NSPopUpMenuWindowLevel;
+        indicatorPanel.opaque = NO;
+        indicatorPanel.backgroundColor = NSColor.clearColor;
+        indicatorPanel.hasShadow = YES;
+        indicatorPanel.ignoresMouseEvents = YES;
+        indicatorPanel.hidesOnDeactivate = NO;
+        indicatorPanel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
+        indicatorView = [[YKIndicatorView alloc] initWithFrame:NSMakeRect(0, 0, 200, 42)];
+        indicatorPanel.contentView = indicatorView;
+    }
+
+    NSDictionary *attrs = @{NSFontAttributeName: [NSFont systemFontOfSize:14.0 weight:NSFontWeightSemibold]};
+    CGFloat textW = ceil([text sizeWithAttributes:attrs].width);
+    CGFloat width = MAX(135.0, textW + 43.0 + 18.0);
+    CGFloat height = 42.0;
+
+    NSArray<NSScreen *> *allScreens = NSScreen.screens;
+    NSScreen *activeScreen = NSScreen.mainScreen ?: allScreens.firstObject;
+    NSRect activeVF = activeScreen ? activeScreen.visibleFrame : NSMakeRect(0, 0, 1440, 900);
+
+    CGFloat anchorX = 0, anchorY = 0, anchorH = 0;
+    BOOL hasAnchor = NO;
+    CGRect axCaret = CGRectZero;
+    if (welcome.keyWindow && trial.currentEditor) {
+        NSTextView *editor = (NSTextView *)trial.currentEditor;
+        NSRect r = [editor firstRectForCharacterRange:editor.selectedRange actualRange:NULL];
+        if (r.size.height > 0) {
+            anchorX = r.origin.x;
+            anchorY = r.origin.y;
+            anchorH = r.size.height;
+            hasAnchor = YES;
+        }
+    } else if (previous && queryAXCaretRect(previous, &axCaret)) {
+        double primaryMaxY = allScreens.firstObject ? NSMaxY(allScreens.firstObject.frame) : NSMaxY(activeVF);
+        YKScreenRect r = yk_ax_caret_to_appkit(
+            axCaret.origin.x, axCaret.origin.y, axCaret.size.width, axCaret.size.height, primaryMaxY);
+        anchorX = r.x;
+        anchorY = r.y;
+        anchorH = r.height;
+        hasAnchor = YES;
+    }
+    if (!hasAnchor) {
+        NSPoint mouse = NSEvent.mouseLocation;
+        anchorX = mouse.x;
+        anchorY = mouse.y;
+        anchorH = 0;
+    }
+
+    NSRect vf = activeVF;
+    NSPoint pt = NSMakePoint(anchorX, anchorY);
+    for (NSScreen *s in allScreens) {
+        if (NSPointInRect(pt, s.frame)) {
+            vf = s.visibleFrame;
+            break;
+        }
+    }
+    CGFloat x = MIN(MAX(anchorX, vf.origin.x), NSMaxX(vf) - width);
+    CGFloat y = anchorY - height - 8.0;
+    if (y < vf.origin.y) {
+        y = anchorY + anchorH + 8.0;
+    }
+    y = MIN(MAX(y, vf.origin.y), NSMaxY(vf) - height);
+
+    indicatorView.iconImage = ensureIcon(icon);
+    indicatorView.labelText = text;
+    indicatorView.frame = NSMakeRect(0, 0, width, height);
+    [indicatorView setNeedsDisplay:YES];
+    [indicatorPanel setFrame:NSMakeRect(x, y, width, height) display:YES];
+    indicatorPanel.alphaValue = 1.0;
+    [indicatorPanel orderFrontRegardless];
+
+    indicatorBegan = NSProcessInfo.processInfo.systemUptime;
+    [indicatorTimer invalidate];
+    indicatorTimer = [NSTimer scheduledTimerWithTimeInterval:0.025 repeats:YES block:^(NSTimer *timer) {
+        NSTimeInterval elapsed = NSProcessInfo.processInfo.systemUptime - indicatorBegan;
+        if (elapsed >= 0.8) {
+            hideIndicator();
+        } else if (elapsed >= 0.6) {
+            indicatorPanel.alphaValue = MAX(0.0, (0.8 - elapsed) / 0.2);
+        }
+    }];
+}
+
+void yk_show_indicator(int32_t kind) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        showIndicatorOnMain(kind);
+    });
 }
 
 static void refresh(void) {
     [welcome.contentView setNeedsDisplay:YES];
     [settings.contentView setNeedsDisplay:YES];
-    permission.hidden = reason.hidden = hint.hidden = retryItem.hidden = ready;
-    for (NSInteger i = 0; i < 5; i++) [item.menu itemAtIndex:i].hidden = !ready;
+    if (trayPanel.visible) [trayView setNeedsDisplay:YES];
     if (!ready) {
         setIcon(trusted ? YKError : YKUnavailable,
                 trusted ? @"Klaviatura qayta ulanmoqda" : @"Accessibility ruxsati kerak");
-        reason.title = trusted ? @"Ruxsat bor, klaviatura hali ulanmadi" : @"Bu nusxaga Accessibility ruxsati berilmagan";
-        hint.title = trusted ? @"Ulanish har soniyada qayta sinaladi." : @"Yoqilgan bölsa, eski qatorni − bilan olib, Finder’dagi ilovani + bilan qoşing.";
-        permission.title = @"Accessibility’ni oçiş va ilovani Finder’da körsatiş…";
         return;
     }
     BOOL on = [prefs boolForKey:@"power"];
     BOOL old = [prefs boolForKey:@"old"];
+    BOOL hasModel = yk_has_model() ? YES : NO;
+    BOOL hasDict = yk_has_dictionary() ? YES : NO;
     if (!on) setIcon(YKOff, @"Öçirilgan");
     else if (excluded()) setIcon(YKException, @"Bu ilovada öçirilgan");
+    else if (!hasModel) setIcon(YKUnavailable, @"Model yuklanmadi");
+    else if (!hasDict) setIcon(YKUnavailable, @"Söz takliflari işlamayapti");
     else if (old) setIcon(YKOld, @"Faol · eski yozuv");
     else setIcon(YKActive, @"Faol · yangi alifbo");
-    for (NSUInteger i = 0; i < keys.count; ++i)
-        [item.menu itemAtIndex:i].state = [prefs boolForKey:keys[i]];
-    NSMenuItem *exception = [item.menu itemAtIndex:keys.count];
-    exception.title = [NSString stringWithFormat:@"Istisno · %@", front() ?: @"—"];
-    exception.state = excluded();
-    exception.enabled = front().length > 0 && ![front() isEqual:NSBundle.mainBundle.bundleIdentifier];
 }
 
 static void toggleExceptionForBundle(NSString *bundle) {
@@ -335,15 +579,35 @@ static void toggleExceptionForBundle(NSString *bundle) {
     invalidateScopeCache(YES);
     hidePopup();
     refresh();
+    if ([bundle isEqualToString:front()]) {
+        yk_show_indicator(currentIndicatorKind());
+    }
+}
+
+static void toggleIndicatorPreference(void) {
+    BOOL next = ![prefs boolForKey:@"indicator"];
+    [prefs setBool:next forKey:@"indicator"];
+    if (next) {
+        yk_show_indicator(currentIndicatorKind());
+    } else {
+        hideIndicator();
+    }
+    [settings.contentView setNeedsDisplay:YES];
+    [welcome.contentView setNeedsDisplay:YES];
 }
 
 void yk_toggle(int index) {
     if (index < 0 || (NSUInteger)index >= keys.count) return;
+    if (index == 2 && !yk_has_dictionary()) return;
+    if (index == 3 && !yk_has_model()) return;
     NSString *key = keys[index];
     [prefs setBool:![prefs boolForKey:key] forKey:key];
     invalidateScopeCache(YES);
     hidePopup();
     refresh();
+    if (index == 0 || index == 1) {
+        yk_show_indicator(currentIndicatorKind());
+    }
 }
 
 // Secure Event Input and unknown AX targets must pass through before Unicode extraction.
@@ -490,6 +754,7 @@ uint64_t yk_scope(void) {
 
 @interface YKPopupView : NSImageView
 @property NSInteger rowCount;
+@property BOOL stripMode;
 @end
 
 @implementation YKPopupView
@@ -497,6 +762,16 @@ uint64_t yk_scope(void) {
 - (void)mouseDown:(NSEvent *)event {
     if (self.rowCount <= 0) return;
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+    if (self.stripMode) {
+        CGFloat usable = self.bounds.size.width - 10.0;
+        if (usable <= 0) return;
+        CGFloat colW = usable / (CGFloat)self.rowCount;
+        NSInteger idx = (NSInteger)floor((p.x - 5.0) / colW);
+        if (idx >= 0 && idx < self.rowCount) {
+            yk_accept_suggestion((int32_t)idx);
+        }
+        return;
+    }
     CGFloat topY = self.bounds.size.height - p.y;
     NSInteger idx = (NSInteger)floor((topY - 5.0) / 38.0);
     if (idx >= 0 && idx < self.rowCount) {
@@ -540,28 +815,49 @@ static BOOL queryAXCaretRect(AXUIElementRef element, CGRect *outRect) {
             }
         }
 
-        // Layer 2 (Electron/Chromium adjacent glyph): measure preceding character and anchor at right edge.
+        // Layer 2 (Electron/Chromium adjacent glyph): try forward +1 char first (handles location == 0),
+        // then fall back to preceding -1 char and anchor at its right edge.
         if (CFGetTypeID(rangeVal) == AXValueGetTypeID()) {
             CFRange cfRange = {0, 0};
-            if (AXValueGetValue((AXValueRef)rangeVal, kAXValueTypeCFRange, &cfRange) && cfRange.location > 0) {
-                CFRange prevRange = CFRangeMake(cfRange.location - 1, 1);
-                AXValueRef prevRangeVal = AXValueCreate(kAXValueTypeCFRange, &prevRange);
-                if (prevRangeVal) {
+            if (AXValueGetValue((AXValueRef)rangeVal, kAXValueTypeCFRange, &cfRange)) {
+                CFRange nextRange = CFRangeMake(cfRange.location, 1);
+                AXValueRef nextRangeVal = AXValueCreate(kAXValueTypeCFRange, &nextRange);
+                if (nextRangeVal) {
                     CGRect glyphRect = CGRectZero;
-                    if (copyAXRectForParam(element, kAXBoundsForRangeParameterizedAttribute, prevRangeVal, &glyphRect)) {
+                    if (copyAXRectForParam(element, kAXBoundsForRangeParameterizedAttribute, nextRangeVal, &glyphRect)) {
                         YKScreenRect glyph = {
                             glyphRect.origin.x, glyphRect.origin.y,
                             glyphRect.size.width, glyphRect.size.height
                         };
-                        YKScreenRect anchored = {0, 0, 0, 0};
-                        if (yk_ax_caret_from_glyph(glyph, &anchored)) {
-                            CFRelease(prevRangeVal);
+                        if (yk_ax_caret_valid(glyph)) {
+                            CFRelease(nextRangeVal);
                             CFRelease(rangeVal);
-                            *outRect = CGRectMake(anchored.x, anchored.y, anchored.width, anchored.height);
+                            *outRect = CGRectMake(glyph.x, glyph.y, 1.0, glyph.height);
                             return YES;
                         }
                     }
-                    CFRelease(prevRangeVal);
+                    CFRelease(nextRangeVal);
+                }
+                if (cfRange.location > 0) {
+                    CFRange prevRange = CFRangeMake(cfRange.location - 1, 1);
+                    AXValueRef prevRangeVal = AXValueCreate(kAXValueTypeCFRange, &prevRange);
+                    if (prevRangeVal) {
+                        CGRect glyphRect = CGRectZero;
+                        if (copyAXRectForParam(element, kAXBoundsForRangeParameterizedAttribute, prevRangeVal, &glyphRect)) {
+                            YKScreenRect glyph = {
+                                glyphRect.origin.x, glyphRect.origin.y,
+                                glyphRect.size.width, glyphRect.size.height
+                            };
+                            YKScreenRect anchored = {0, 0, 0, 0};
+                            if (yk_ax_caret_from_glyph(glyph, &anchored)) {
+                                CFRelease(prevRangeVal);
+                                CFRelease(rangeVal);
+                                *outRect = CGRectMake(anchored.x, anchored.y, anchored.width, anchored.height);
+                                return YES;
+                            }
+                        }
+                        CFRelease(prevRangeVal);
+                    }
                 }
             }
         }
@@ -661,8 +957,6 @@ static void showPopup(NSArray<NSString *> *words, int32_t selected) {
         hidePopup();
         return;
     }
-    NSInteger width = 282;
-    NSInteger height = 10 + 38 * (NSInteger)count;
 
     NSArray<NSScreen *> *allScreens = NSScreen.screens;
     NSUInteger screenCount = allScreens.count;
@@ -692,6 +986,10 @@ static void showPopup(NSArray<NSString *> *words, int32_t selected) {
         hasCaret = YES;
     }
 
+    BOOL useStrip = !hasCaret;
+    NSInteger width = useStrip ? (10 + 180 * (NSInteger)count) : 282;
+    NSInteger height = useStrip ? 48 : (10 + 38 * (NSInteger)count);
+
     YKPoint point = yk_place_popup(
         hasCaret ? &caretRect : NULL,
         screenRects,
@@ -718,13 +1016,14 @@ static void showPopup(NSArray<NSString *> *words, int32_t selected) {
     for (NSUInteger i = 0; i < count; i++) {
         cwords[i] = words[i].UTF8String;
     }
-    if (!rep || !yk_popup_frame(cwords, count, selected, (uint8_t)scale, rep.bitmapData, (size_t)(width * height * scale * scale * 3))) {
+    if (!rep || !yk_popup_frame(cwords, count, selected, useStrip ? true : false, (uint8_t)scale, rep.bitmapData, (size_t)(width * height * scale * scale * 3))) {
         hidePopup();
         return;
     }
     NSImage *image = [[NSImage alloc] initWithSize:NSMakeSize(width, height)];
     [image addRepresentation:rep];
     strip.rowCount = (NSInteger)count;
+    strip.stripMode = useStrip;
     strip.image = image;
     [panel setFrame:NSMakeRect(point.x, point.y, width, height) display:YES];
     strip.frame = NSMakeRect(0, 0, width, height);
@@ -773,9 +1072,11 @@ void yk_show_suggestions(const char *const *words, size_t count, int32_t selecte
 - (void)reloadApps;
 @end
 
-@interface YKMenu : NSObject <NSMenuDelegate, NSApplicationDelegate, NSWindowDelegate>
+@interface YKMenu : NSObject <NSApplicationDelegate, NSWindowDelegate>
 - (void)intro;
 - (void)showSettings:(id)sender;
+- (void)openAccessibility:(id)sender;
+- (void)toggleTrayPopover:(id)sender;
 @end
 
 @implementation YKSettings
@@ -833,6 +1134,10 @@ void yk_show_suggestions(const char *const *words, size_t count, int32_t selecte
     if (self.appPage > maxPage) self.appPage = maxPage;
 }
 
+- (NSInteger)appPageCount {
+    return self.appsList.count > 0 ? (NSInteger)((self.appsList.count + 2) / 3) : 1;
+}
+
 - (NSInteger)visibleRowCount {
     switch (self.tab) {
         case 0: return 4;
@@ -846,9 +1151,26 @@ void yk_show_suggestions(const char *const *words, size_t count, int32_t selecte
     }
 }
 
+- (BOOL)isRowInteractive:(NSInteger)row {
+    if (row < 0 || row >= [self visibleRowCount]) return NO;
+    switch (self.tab) {
+        case 0: return YES;
+        case 1:
+            if (row == 0) return yk_has_dictionary() ? YES : NO;
+            if (row == 1) return yk_has_model() ? YES : NO;
+            return row == 2; // row 3 ("Zaxira tugmalar") is info-only
+        case 2:
+            return self.appsList.count > 0 && (self.appPage * 3 + row) < (NSInteger)self.appsList.count;
+        case 4:
+            return row == 2; // "Taniştiruvni qayta oçiş  ›"
+        default:
+            return NO; // Maxfiylik tab is info-only
+    }
+}
+
 - (NSInteger)hitTestPoint:(NSPoint)p {
-    // Tabs (left sidebar): j = 0..3 -> hover 10..13
-    if (p.x >= 12 && p.x < 174 && p.y >= 83 && p.y < 83 + 4 * 46) {
+    // Tabs (left sidebar): j = 0..4 -> hover 10..14
+    if (p.x >= 12 && p.x < 174 && p.y >= 83 && p.y < 83 + 5 * 46) {
         NSInteger rel = (NSInteger)p.y - 83;
         if (rel % 46 < 40) {
             return 10 + (rel / 46);
@@ -869,7 +1191,7 @@ void yk_show_suggestions(const char *const *words, size_t count, int32_t selecte
             CGFloat yTop = 76.0 + i * pitch;
             CGFloat yBot = yTop + rowH;
             if (p.y >= yTop && p.y < yBot) {
-                return i;
+                return [self isRowInteractive:i] ? i : -1;
             }
         }
     }
@@ -877,7 +1199,7 @@ void yk_show_suggestions(const char *const *words, size_t count, int32_t selecte
 }
 
 - (void)activateTarget:(NSInteger)target {
-    if (target >= 10 && target <= 13) {
+    if (target >= 10 && target <= 14) {
         self.tab = target - 10;
         self.hover = -1;
         if (self.tab == 2) [self reloadApps];
@@ -887,31 +1209,32 @@ void yk_show_suggestions(const char *const *words, size_t count, int32_t selecte
     if (self.tab == 0) {
         if (target == 0) yk_toggle(0);
         else if (target == 1) yk_toggle(1);
-        else if (target == 2) {
+        else if (target == 2) toggleIndicatorPreference();
+        else if (target == 3) {
             setLaunchAgentEnabled(!launchAgentEnabled());
             [self setNeedsDisplay:YES];
-        } else if (target == 3) {
-            [controller intro];
+            [welcome.contentView setNeedsDisplay:YES];
         }
     } else if (self.tab == 1) {
-        if (target == 0) yk_toggle(2);
-        else if (target == 1) yk_toggle(3);
+        if (target == 0 && yk_has_dictionary()) yk_toggle(2);
+        else if (target == 1 && yk_has_model()) yk_toggle(3);
         else if (target == 2) {
             yk_set_auto_capitalize(!yk_get_auto_capitalize());
             [self setNeedsDisplay:YES];
         }
     } else if (self.tab == 2) {
+        NSInteger pages = [self appPageCount];
         if (target == 7) {
             [self reloadApps];
             [self setNeedsDisplay:YES];
         } else if (target == 8) {
-            if (self.appPage > 0) {
-                self.appPage--;
+            if (pages > 1) {
+                self.appPage = (self.appPage + pages - 1) % pages;
                 [self setNeedsDisplay:YES];
             }
         } else if (target == 9) {
-            if ((self.appPage + 1) * 3 < (NSInteger)self.appsList.count) {
-                self.appPage++;
+            if (pages > 1) {
+                self.appPage = (self.appPage + 1) % pages;
                 [self setNeedsDisplay:YES];
             }
         } else if (target >= 0 && target < 3) {
@@ -920,6 +1243,8 @@ void yk_show_suggestions(const char *const *words, size_t count, int32_t selecte
                 toggleExceptionForBundle(self.appsList[idx][@"bundle"]);
             }
         }
+    } else if (self.tab == 4 && target == 2) {
+        [controller intro];
     }
 }
 
@@ -937,37 +1262,39 @@ void yk_show_suggestions(const char *const *words, size_t count, int32_t selecte
         [labels addObjectsFromArray:@[
             @"Klaviatura",
             @"Eski yozuv",
-            @"macOS bilan işga tuşiriş",
-            @"Birinçi söz…  ›"
+            @"Ekran indikatori",
+            @"macOS bilan işga tuşiriş"
         ]];
         [notes addObjectsFromArray:@[
             @"Barcha ilovalarda klaviaturani yoqiş",
             @"Oʻ va Gʻ bilan yoziş",
-            @"Hisobga kirganingizda avtomatik yoqiladi",
-            @""
+            @"Holatni 800 ms körsatiş",
+            @"Hisobga kirganingizda avtomatik yoqiladi"
         ]];
         checks[0] = [prefs boolForKey:@"power"];
         checks[1] = [prefs boolForKey:@"old"];
-        checks[2] = launchAgentEnabled();
-        checks[3] = NO;
+        checks[2] = [prefs boolForKey:@"indicator"];
+        checks[3] = launchAgentEnabled();
     } else if (self.tab == 1) {
+        BOOL hasDict = yk_has_dictionary() ? YES : NO;
+        BOOL hasModel = yk_has_model() ? YES : NO;
         char fallbackBuf[256] = {0};
         yk_fallback_keys_summary(fallbackBuf, sizeof(fallbackBuf));
         NSString *fallbackNote = [NSString stringWithUTF8String:fallbackBuf] ?: @"settings.txt";
         [labels addObjectsFromArray:@[
             @"Söz takliflari",
-            @"Til modeli",
+            @"Aqlli model",
             @"Gap boşida katta harf",
             @"Zaxira tugmalar"
         ]];
         [notes addObjectsFromArray:@[
-            @"Yozayotganda luğatdan söz taklif qiliş",
-            @"Söz tanlaşda kontekstni hisobga oliş",
+            hasDict ? @"Yozayotganda luğatdan söz taklif qiliş" : @"Luğat yuklanmadi",
+            hasModel ? @"Söz tanlaşda kontekstni hisobga oliş" : @"Model yuklanmadi",
             @"Nuqtadan keyin birinçi harfni katta qiliş",
             fallbackNote
         ]];
-        checks[0] = [prefs boolForKey:@"suggest"];
-        checks[1] = [prefs boolForKey:@"model"];
+        checks[0] = hasDict && [prefs boolForKey:@"suggest"];
+        checks[1] = hasModel && [prefs boolForKey:@"model"];
         checks[2] = yk_get_auto_capitalize() ? YES : NO;
         checks[3] = NO;
     } else if (self.tab == 2) {
@@ -989,7 +1316,7 @@ void yk_show_suggestions(const char *const *words, size_t count, int32_t selecte
                 checks[i] = !isExcl;
             }
         }
-    } else {
+    } else if (self.tab == 3) {
         [labels addObjectsFromArray:@[
             @"Oflayn işlaydi",
             @"Parol va Secure Input himoyasi",
@@ -999,6 +1326,21 @@ void yk_show_suggestions(const char *const *words, size_t count, int32_t selecte
             @"Barça matn şu qurilmada qayta işlanadi, internetga yuborilmaydi.",
             @"Parol maydonlari va himoyalangan kiritişda avtomatik töxtaydi.",
             @"Heç qanday kuzatuv yoki tahlil ma’lumotlari yiğilmaydi."
+        ]];
+    } else {
+        NSBundle *bundle = NSBundle.mainBundle;
+        NSString *bundleVer = [bundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
+        const char *cver = yk_app_version();
+        NSString *ver = bundleVer.length > 0 ? bundleVer : (cver ? [NSString stringWithUTF8String:cver] : @"dev");
+        [labels addObjectsFromArray:@[
+            @"Yangi Klaviyatura",
+            @"Taklifni tanlaş",
+            @"Taniştiruvni qayta oçiş  ›"
+        ]];
+        [notes addObjectsFromArray:@[
+            [NSString stringWithFormat:@"macOS uçun · %@", ver],
+            @"↑ va ↓ bilan tanlang, Tab bilan kiriting.",
+            @"Yozib köring va tugmalar bilan tanişing"
         ]];
     }
 
@@ -1050,6 +1392,17 @@ void yk_show_suggestions(const char *const *words, size_t count, int32_t selecte
     }
 }
 
+- (void)scrollWheel:(NSEvent *)event {
+    if (self.tab != 2) return;
+    NSInteger pages = [self appPageCount];
+    if (pages <= 1) return;
+    CGFloat dy = event.scrollingDeltaY;
+    if (fabs(dy) < 1.0) return;
+    if (dy < 0) self.appPage = (self.appPage + 1) % pages;
+    else self.appPage = (self.appPage + pages - 1) % pages;
+    [self setNeedsDisplay:YES];
+}
+
 - (void)keyDown:(NSEvent *)event {
     unsigned short code = event.keyCode;
     if (code == 53) { // Escape
@@ -1058,7 +1411,7 @@ void yk_show_suggestions(const char *const *words, size_t count, int32_t selecte
     }
     if (code == 48 || code == 123 || code == 124) { // Tab / Shift+Tab / Left / Right
         BOOL backward = (code == 123) || (code == 48 && (event.modifierFlags & NSEventModifierFlagShift) != 0);
-        self.tab = (self.tab + (backward ? 3 : 1)) % 4;
+        self.tab = (self.tab + (backward ? 4 : 1)) % 5;
         self.hover = -1;
         if (self.tab == 2) [self reloadApps];
         [self setNeedsDisplay:YES];
@@ -1067,16 +1420,26 @@ void yk_show_suggestions(const char *const *words, size_t count, int32_t selecte
     if (code == 125 || code == 126) { // Down / Up
         NSInteger count = [self visibleRowCount];
         if (count <= 0) return;
-        if (self.hover < 0 || self.hover >= count) {
-            self.hover = (code == 125) ? 0 : (count - 1);
-        } else {
-            self.hover = (self.hover + (code == 125 ? 1 : count - 1)) % count;
+        NSInteger step = (code == 125) ? 1 : -1;
+        NSInteger start = (self.hover < 0 || self.hover >= count)
+            ? ((step > 0) ? 0 : (count - 1))
+            : (self.hover + count + step) % count;
+        NSInteger next = -1;
+        for (NSInteger n = 0; n < count; n++) {
+            NSInteger cand = (start + count + n * step) % count;
+            if ([self isRowInteractive:cand]) {
+                next = cand;
+                break;
+            }
         }
-        [self setNeedsDisplay:YES];
+        if (next != self.hover) {
+            self.hover = next;
+            [self setNeedsDisplay:YES];
+        }
         return;
     }
     if (code == 36 || code == 76 || code == 49) { // Return / Enter / Space
-        if (self.hover >= 0) {
+        if (self.hover >= 0 && [self isRowInteractive:self.hover]) {
             [self activateTarget:self.hover];
         }
         return;
@@ -1085,8 +1448,24 @@ void yk_show_suggestions(const char *const *words, size_t count, int32_t selecte
 }
 @end
 
+static uint16_t journeyBits(void) {
+    uint16_t bits = 0;
+    BOOL still = [prefs boolForKey:@"still"] || NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+    if ([prefs boolForKey:@"power"]) bits |= (1u << 0);
+    if ([prefs boolForKey:@"old"]) bits |= (1u << 1);
+    if (yk_has_dictionary() && [prefs boolForKey:@"suggest"]) bits |= (1u << 2);
+    if ([prefs boolForKey:@"indicator"]) bits |= (1u << 4);
+    if (!ready) bits |= (1u << 5);
+    if (still) bits |= (1u << 6);
+    if ([prefs boolForKey:@"sound"]) bits |= (1u << 7);
+    if (launchAgentEnabled()) bits |= (1u << 8);
+    if (!yk_has_dictionary()) bits |= (1u << 9);
+    return bits;
+}
+
 @interface YKJourney : NSView
 @property NSInteger page;
+@property int8_t lastToggle;
 @property NSTimeInterval began;
 @property NSTimer *animation;
 @property NSButton *grant;
@@ -1095,6 +1474,13 @@ void yk_show_suggestions(const char *const *words, size_t count, int32_t selecte
 @end
 
 @implementation YKJourney
+- (instancetype)initWithFrame:(NSRect)frameRect {
+    self = [super initWithFrame:frameRect];
+    if (self) {
+        _lastToggle = -1;
+    }
+    return self;
+}
 - (BOOL)isFlipped { return YES; }
 - (BOOL)acceptsFirstResponder { return YES; }
 - (void)go:(NSInteger)page {
@@ -1102,7 +1488,9 @@ void yk_show_suggestions(const char *const *words, size_t count, int32_t selecte
     hidePopup();
     [self.animation invalidate];
     self.animation = nil;
+    self.lastToggle = -1;
     if (page > 4) {
+        stopSound();
         [prefs setBool:YES forKey:@"introduced"];
         self.cachedRep = nil;
         yk_release_intro();
@@ -1112,12 +1500,13 @@ void yk_show_suggestions(const char *const *words, size_t count, int32_t selecte
     }
     self.page = MAX(0, page);
     self.began = NSProcessInfo.processInfo.systemUptime;
-    trial.hidden = page != 2;
-    [welcome makeFirstResponder:page == 2 ? (NSResponder *)trial : self];
+    trial.hidden = self.page != 2;
+    [welcome makeFirstResponder:self.page == 2 ? (NSResponder *)trial : self];
+    playSound(self.page == 0 || self.page == 4);
     [self setNeedsDisplay:YES];
-    if (page == 2 || page == 3 || [prefs boolForKey:@"still"] ||
+    if (self.page == 2 || self.page == 3 || [prefs boolForKey:@"still"] ||
         NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) return;
-    self.animation = [NSTimer scheduledTimerWithTimeInterval:1.0 / 30 repeats:YES block:^(NSTimer *timer) {
+    self.animation = [NSTimer scheduledTimerWithTimeInterval:1.0 / 60.0 repeats:YES block:^(NSTimer *timer) {
         NSTimeInterval elapsed = NSProcessInfo.processInfo.systemUptime - self.began;
         if (!welcome.visible || elapsed >= (self.page == 4 ? 1.9 : 1.15)) [timer invalidate];
         [self setNeedsDisplay:YES];
@@ -1129,10 +1518,10 @@ void yk_show_suggestions(const char *const *words, size_t count, int32_t selecte
     NSInteger w = 800 * scale, h = 520 * scale;
     NSBitmapImageRep *rep = reuseRGBRep(&_cachedRep, w, h);
     if (!rep) return;
-    uint8_t bits = preferenceBits();
-    BOOL still = [prefs boolForKey:@"still"] || NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+    uint16_t bits = journeyBits();
+    BOOL still = (bits & (1u << 6)) != 0;
     uint32_t tick = still ? 2000 : MIN(3000, (uint32_t)((NSProcessInfo.processInfo.systemUptime - self.began) * 1000));
-    yk_journey_frame((uint8_t)self.page, tick, bits | (still ? 64 : 0), (uint8_t)scale, rep.bitmapData, (size_t)(w * h * 3));
+    yk_journey_frame((uint8_t)self.page, tick, bits, self.lastToggle, (uint8_t)scale, rep.bitmapData, (size_t)(w * h * 3));
     [rep drawInRect:self.bounds fromRect:NSZeroRect operation:NSCompositingOperationCopy
            fraction:1 respectFlipped:YES hints:nil];
 }
@@ -1143,21 +1532,252 @@ void yk_show_suggestions(const char *const *words, size_t count, int32_t selecte
 }
 - (void)mouseDown:(NSEvent *)event {
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
-    if (NSPointInRect(p, NSMakeRect(602, 438, 164, 52))) [self go:self.page + 1];
-    else if (NSPointInRect(p, NSMakeRect(24, 438, 142, 52))) [self go:self.page - 1];
-    else if (NSPointInRect(p, NSMakeRect(680, 18, 36, 36))) {
-        [prefs setBool:![prefs boolForKey:@"still"] forKey:@"still"];
-        [self go:self.page];
+    if (NSPointInRect(p, NSMakeRect(602, 438, 164, 52))) {
+        [self go:self.page + 1];
+    } else if (NSPointInRect(p, NSMakeRect(24, 438, 142, 52))) {
+        [self go:self.page - 1];
+    } else if (NSPointInRect(p, NSMakeRect(680, 18, 36, 36))) {
+        BOOL nextStill = ![prefs boolForKey:@"still"];
+        [prefs setBool:nextStill forKey:@"still"];
+        if (!nextStill) {
+            [self go:self.page];
+        } else {
+            [self.animation invalidate];
+            self.animation = nil;
+            playSound(NO);
+            [self setNeedsDisplay:YES];
+        }
+    } else if (NSPointInRect(p, NSMakeRect(726, 18, 36, 36))) {
+        BOOL nextSound = ![prefs boolForKey:@"sound"];
+        [prefs setBool:nextSound forKey:@"sound"];
+        if (nextSound) playSound(NO);
+        else stopSound();
+        [self setNeedsDisplay:YES];
     } else if (self.page == 1 && NSPointInRect(p, NSMakeRect(245, 274, 310, 52))) {
-        if ((p.x >= 400) != [prefs boolForKey:@"old"]) yk_toggle(1);
+        if ((p.x >= 400) != [prefs boolForKey:@"old"]) {
+            yk_toggle(1);
+            playSound(NO);
+        }
+    } else if (self.page == 1 && NSPointInRect(p, NSMakeRect(180, 151, 440, 103))) {
+        yk_toggle(1);
+        playSound(NO);
     } else if (self.page == 3 && NSPointInRect(p, NSMakeRect(210, 216, 380, 144))) {
-        yk_toggle((2 + (int)((p.y - 216) / 48)) % 4);
+        int row = (int)((p.y - 216) / 48);
+        self.lastToggle = (int8_t)row;
+        if (row == 0 && yk_has_dictionary()) {
+            yk_toggle(2);
+        } else if (row == 1) {
+            toggleIndicatorPreference();
+        } else if (row == 2) {
+            setLaunchAgentEnabled(!launchAgentEnabled());
+            [settings.contentView setNeedsDisplay:YES];
+        }
+        playSound(NO);
+        [self setNeedsDisplay:YES];
     }
 }
 @end
 
+static void hideTrayPopover(void) {
+    if (trayOutsideMonitor) {
+        [NSEvent removeMonitor:trayOutsideMonitor];
+        trayOutsideMonitor = nil;
+    }
+    if (trayLocalMonitor) {
+        [NSEvent removeMonitor:trayLocalMonitor];
+        trayLocalMonitor = nil;
+    }
+    [trayPanel orderOut:nil];
+}
+
+@implementation YKTrayPanel
+- (BOOL)canBecomeKeyWindow { return YES; }
+@end
+
+@implementation YKTrayMenuView
+- (BOOL)isFlipped { return YES; }
+- (BOOL)acceptsFirstResponder { return YES; }
+
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    for (NSTrackingArea *area in self.trackingAreas) {
+        [self removeTrackingArea:area];
+    }
+    NSTrackingArea *area = [[NSTrackingArea alloc]
+        initWithRect:self.bounds
+             options:NSTrackingMouseMoved | NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways | NSTrackingInVisibleRect
+               owner:self
+            userInfo:nil];
+    [self addTrackingArea:area];
+}
+
+- (NSInteger)hitTestPoint:(NSPoint)p {
+    // Windows `preferences.rs`: page == 1 -> left=8, right=298, y=76 + i*45 (4 rows)
+    if (p.x >= 8 && p.x < 298 && p.y >= 76 && p.y < 76 + 4 * 45) {
+        return (NSInteger)((p.y - 76) / 45);
+    }
+    return -1;
+}
+
+- (void)activateRow:(NSInteger)row {
+    if (row == 0) {
+        yk_toggle(0);
+    } else if (row == 1) {
+        if (yk_has_dictionary()) yk_toggle(2);
+    } else if (row == 2) {
+        hideTrayPopover();
+        [controller showSettings:nil];
+    } else if (row == 3) {
+        hideTrayPopover();
+        [NSApp terminate:nil];
+    }
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+    NSInteger scale = self.window.backingScaleFactor >= 2.0 ? 2 : 1;
+    NSInteger w = 306 * scale, h = 266 * scale;
+    NSBitmapImageRep *rep = reuseRGBRep(&_cachedRep, w, h);
+    if (!rep) return;
+
+    yk_render_tray_menu(
+        (int32_t)self.hover,
+        [prefs boolForKey:@"power"] ? true : false,
+        [prefs boolForKey:@"suggest"] ? true : false,
+        yk_has_dictionary(),
+        excluded() ? true : false,
+        !ready,
+        (uint8_t)scale,
+        rep.bitmapData,
+        (size_t)(w * h * 3)
+    );
+    [rep drawInRect:self.bounds fromRect:NSZeroRect operation:NSCompositingOperationCopy
+           fraction:1 respectFlipped:YES hints:nil];
+}
+
+- (void)mouseMoved:(NSEvent *)event {
+    NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+    NSInteger h = [self hitTestPoint:p];
+    if (h != self.hover) {
+        self.hover = h;
+        [self setNeedsDisplay:YES];
+    }
+}
+
+- (void)mouseExited:(NSEvent *)event {
+    if (self.hover != -1) {
+        self.hover = -1;
+        [self setNeedsDisplay:YES];
+    }
+}
+
+- (void)mouseDown:(NSEvent *)event {
+    NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+    if (p.y < 70 && !ready && !trusted) {
+        hideTrayPopover();
+        [controller openAccessibility:nil];
+        return;
+    }
+    NSInteger row = [self hitTestPoint:p];
+    if (row >= 0) {
+        [self activateRow:row];
+    }
+}
+
+- (void)keyDown:(NSEvent *)event {
+    unsigned short code = event.keyCode;
+    if (code == 53) { // Escape
+        hideTrayPopover();
+        return;
+    }
+    if (code == 48 || code == 125 || code == 126) { // Tab / Down / Up
+        BOOL backward = (code == 126) || (code == 48 && (event.modifierFlags & NSEventModifierFlagShift) != 0);
+        if (self.hover < 0 || self.hover > 3) {
+            self.hover = backward ? 3 : 0;
+        } else {
+            self.hover = (self.hover + (backward ? 3 : 1)) % 4;
+        }
+        [self setNeedsDisplay:YES];
+        return;
+    }
+    if (code == 36 || code == 76 || code == 49) { // Return / Enter / Space
+        if (self.hover >= 0 && self.hover <= 3) {
+            [self activateRow:self.hover];
+        }
+        return;
+    }
+    [super keyDown:event];
+}
+@end
+
 @implementation YKMenu
+- (void)toggleTrayPopover:(id)sender {
+    if (trayPanel.visible) {
+        hideTrayPopover();
+        return;
+    }
+    hidePopup();
+    invalidateScopeCache(NO);
+    refresh();
+    if (!trayPanel) {
+        trayPanel = [[YKTrayPanel alloc]
+            initWithContentRect:NSMakeRect(0, 0, 306, 266)
+                      styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+                        backing:NSBackingStoreBuffered
+                          defer:NO];
+        trayPanel.level = NSPopUpMenuWindowLevel;
+        trayPanel.opaque = NO;
+        trayPanel.backgroundColor = NSColor.clearColor;
+        trayPanel.hasShadow = YES;
+        trayPanel.hidesOnDeactivate = NO;
+        trayPanel.releasedWhenClosed = NO;
+        trayPanel.delegate = self;
+        trayPanel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
+        trayView = [[YKTrayMenuView alloc] initWithFrame:NSMakeRect(0, 0, 306, 266)];
+        trayView.hover = -1;
+        trayView.wantsLayer = YES;
+        trayView.layer.cornerRadius = 12.0;
+        trayView.layer.masksToBounds = YES;
+        trayPanel.contentView = trayView;
+    }
+
+    NSRect btnRect = item.button.window ? item.button.window.frame : NSZeroRect;
+    NSScreen *screen = item.button.window.screen ?: NSScreen.mainScreen;
+    NSRect vf = screen ? screen.visibleFrame : NSMakeRect(0, 0, 1280, 800);
+    CGFloat w = 306.0, h = 266.0;
+    CGFloat x = (btnRect.size.width > 0) ? (NSMidX(btnRect) - w / 2.0) : (NSMaxX(vf) - w - 12.0);
+    CGFloat y = (btnRect.size.height > 0) ? (NSMinY(btnRect) - h - 6.0) : (NSMaxY(vf) - h - 6.0);
+    x = MIN(MAX(x, vf.origin.x + 6.0), NSMaxX(vf) - w - 6.0);
+    y = MIN(MAX(y, vf.origin.y + 6.0), NSMaxY(vf) - h - 6.0);
+
+    trayView.hover = -1;
+    [trayPanel setFrame:NSMakeRect(x, y, w, h) display:YES];
+    [trayView setNeedsDisplay:YES];
+    [NSApp activateIgnoringOtherApps:YES];
+    [trayPanel makeKeyAndOrderFront:nil];
+    [trayPanel makeFirstResponder:trayView];
+
+    trayOutsideMonitor = [NSEvent addGlobalMonitorForEventsMatchingMask:(NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown)
+                                                                handler:^(NSEvent *ev) {
+        (void)ev;
+        hideTrayPopover();
+    }];
+    trayLocalMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:(NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown)
+                                                             handler:^NSEvent *(NSEvent *ev) {
+        if (ev.window != trayPanel && ev.window != item.button.window) {
+            hideTrayPopover();
+        }
+        return ev;
+    }];
+}
+
+- (void)windowDidResignKey:(NSNotification *)note {
+    if (note.object == trayPanel) {
+        hideTrayPopover();
+    }
+}
+
 - (void)showSettings:(id)sender {
+    hideTrayPopover();
     if (!settings) {
         NSRect frame = NSMakeRect(0, 0, 660, 396);
         settings = [[NSWindow alloc] initWithContentRect:frame
@@ -1182,6 +1802,8 @@ void yk_show_suggestions(const char *const *words, size_t count, int32_t selecte
 
 - (void)windowWillClose:(NSNotification *)note {
     if (note.object == welcome) {
+        stopSound();
+        [prefs setBool:YES forKey:@"introduced"];
         YKJourney *view = (YKJourney *)welcome.contentView;
         [view.animation invalidate];
         view.animation = nil;
@@ -1198,23 +1820,9 @@ void yk_show_suggestions(const char *const *words, size_t count, int32_t selecte
     else [self showSettings:nil];
     return NO;
 }
-- (void)retryNow:(id)sender { if (checkPermission) checkPermission(); }
 - (void)openAccessibility:(id)sender {
     [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[NSBundle.mainBundle.bundleURL]];
     [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"]];
-}
-- (void)menuWillOpen:(NSMenu *)menu {
-    hidePopup();
-    invalidateScopeCache(NO);
-    refresh();
-}
-- (void)choose:(NSMenuItem *)sender {
-    if ((NSUInteger)sender.tag < keys.count) { yk_toggle((int)sender.tag); return; }
-    if ((NSUInteger)sender.tag == keys.count) {
-        NSString *bundle = front();
-        if (!bundle.length) return;
-        toggleExceptionForBundle(bundle);
-    } else [self intro];
 }
 - (void)intro {
     if (!welcome) {
@@ -1254,7 +1862,13 @@ void yk_run(void *ctx, bool (*start)(void *)) {
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
         prefs = NSUserDefaults.standardUserDefaults;
-        [prefs registerDefaults:@{@"power": @YES, @"suggest": @YES, @"model": @YES}];
+        [prefs registerDefaults:@{
+            @"power": @YES,
+            @"suggest": @YES,
+            @"model": @YES,
+            @"indicator": @YES,
+            @"sound": @YES
+        }];
         keys = @[@"power", @"old", @"suggest", @"model"];
         systemAX = AXUIElementCreateSystemWide();
         AXUIElementSetMessagingTimeout(systemAX, 0.04);
@@ -1262,40 +1876,35 @@ void yk_run(void *ctx, bool (*start)(void *)) {
         controller = [YKMenu new];
         NSApp.delegate = controller;
         item = [NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
-        NSMenu *menu = [NSMenu new];
-        menu.autoenablesItems = NO;
-        menu.delegate = controller;
-        for (NSString *title in @[@"Yoqilgan    Ctrl+Option+Y", @"Eski yozuv    Ctrl+Option+L", @"Takliflar", @"Model", @"Istisno", @"Birinçi söz…"]) {
-            NSMenuItem *row = [menu addItemWithTitle:title action:@selector(choose:) keyEquivalent:@""];
-            row.target = controller;
-            row.tag = menu.numberOfItems - 1;
-        }
-        [menu addItemWithTitle:@"Sozlamalar…" action:@selector(showSettings:) keyEquivalent:@","].target = controller;
-        reason = [menu addItemWithTitle:@"" action:NULL keyEquivalent:@""];
-        hint = [menu addItemWithTitle:@"" action:NULL keyEquivalent:@""];
-        reason.enabled = hint.enabled = NO;
-        permission = [menu addItemWithTitle:@"" action:@selector(openAccessibility:) keyEquivalent:@""];
-        permission.target = controller;
-        retryItem = [menu addItemWithTitle:@"Hozir qayta tekşiriş" action:@selector(retryNow:) keyEquivalent:@""];
-        retryItem.target = controller;
-        [menu addItem:NSMenuItem.separatorItem];
-        NSBundle *bundle = NSBundle.mainBundle;
-        NSString *info = [NSString stringWithFormat:@"v%@ · %@", [bundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"], bundle.bundlePath];
-        [menu addItemWithTitle:info action:NULL keyEquivalent:@""].enabled = NO;
-        [menu addItem:NSMenuItem.separatorItem];
-        NSMenuItem *quit = [menu addItemWithTitle:@"Çiqiş" action:@selector(terminate:) keyEquivalent:@""];
-        quit.target = NSApp;
-        item.menu = menu;
+        item.button.target = controller;
+        item.button.action = @selector(toggleTrayPopover:);
+        [item.button sendActionOn:NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown];
         panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 200, 40)
             styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
             backing:NSBackingStoreBuffered defer:NO];
         panel.level = NSPopUpMenuWindowLevel;
+        panel.opaque = NO;
+        panel.backgroundColor = NSColor.clearColor;
+        panel.hasShadow = YES;
         panel.ignoresMouseEvents = NO;
         panel.hidesOnDeactivate = NO;
         panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
         strip = [YKPopupView new];
+        strip.wantsLayer = YES;
+        strip.layer.cornerRadius = 12.0;
+        strip.layer.masksToBounds = YES;
         [panel.contentView addSubview:strip];
         refresh();
+
+        signal(SIGTERM, SIG_IGN);
+        signal(SIGINT, SIG_IGN);
+        dispatch_source_t termSource = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGTERM, 0, dispatch_get_main_queue());
+        dispatch_source_set_event_handler(termSource, ^{ [NSApp terminate:nil]; });
+        dispatch_resume(termSource);
+        dispatch_source_t intSource = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGINT, 0, dispatch_get_main_queue());
+        dispatch_source_set_event_handler(intSource, ^{ [NSApp terminate:nil]; });
+        dispatch_resume(intSource);
+
         [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidResignKeyNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
             if (note.object == welcome) {
                 invalidateScopeCache(YES);
@@ -1326,7 +1935,9 @@ void yk_run(void *ctx, bool (*start)(void *)) {
         __block BOOL attached = NO;
         checkPermission = ^{
             BOOL allowed = AXIsProcessTrusted();
+            BOOL becameTrusted = (!trusted && allowed);
             if (allowed && !attached) attached = start(ctx);
+            else if (becameTrusted && attached) yk_verify_tap();
             BOOL active = allowed && attached;
             if (trusted == allowed && ready == active) return;
             trusted = allowed;
@@ -1346,6 +1957,10 @@ void yk_run(void *ctx, bool (*start)(void *)) {
         });
         [NSApp run];
         [retry invalidate];
+        hideIndicator();
+        stopSound();
+        dispatch_source_cancel(termSource);
+        dispatch_source_cancel(intSource);
         checkPermission = nil;
     }
 }

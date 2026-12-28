@@ -35,6 +35,10 @@ jobs:
         run: cargo clippy --workspace --exclude yangi-klaviyatura-windows --all-targets -- -D warnings -D clippy::undocumented_unsafe_blocks
       - name: Build Linux daemon (release)
         run: cargo build --release -p yangi-klaviyatura-linux
+      - name: Check Linux Python UI & unit tests
+        run: |
+          python3 -m py_compile crates/daemon-linux/src/panel.py scripts/render-linux-snapshots.py
+          python3 -m unittest discover -s crates/daemon-linux/tests -v
       - name: Check shell scripts & whitespace
         run: |
           bash -n scripts/*.sh

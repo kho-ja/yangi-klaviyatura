@@ -520,6 +520,75 @@ fn rounding_does_not_mask_typing() {
     assert_eq!(stabilize(old, (h, -1102, 392)), (h, -1103, 393));
     assert_eq!(stabilize(old, (h, -1095, 393)), (h, -1095, 393));
 }
+/// Fokusdagi UIA elementi parol emasligi, yoqilganligi va tahrirlanadigan matn
+/// maydoni ekanligini bitta kesh so'rovida tekshiradi.
+///
+/// Read-only va matn bo'lmagan boshqaruv elementlarida (tugma, menyu, o'qish
+/// rejimidagi hujjat) konvertatsiya ishlamasligi kerak.
+unsafe fn focus_editable(u: &IUIAutomation) -> windows::core::Result<bool> {
+    let cache = u.CreateCacheRequest()?;
+    for property in [
+        UIA_ControlTypePropertyId,
+        UIA_IsPasswordPropertyId,
+        UIA_IsEnabledPropertyId,
+        UIA_HasKeyboardFocusPropertyId,
+        UIA_AriaRolePropertyId,
+        UIA_ValueIsReadOnlyPropertyId,
+    ] {
+        cache.AddProperty(property)?;
+    }
+    cache.AddPattern(UIA_ValuePatternId)?;
+    cache.AddPattern(UIA_TextPatternId)?;
+    cache.AddPattern(UIA_TextPattern2Id)?;
+
+    let field = u.GetFocusedElementBuildCache(&cache)?;
+    if field.CachedIsPassword()?.as_bool()
+        || !field.CachedHasKeyboardFocus()?.as_bool()
+        || !field.CachedIsEnabled()?.as_bool()
+    {
+        return Ok(false);
+    }
+
+    let writable = field
+        .GetCachedPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+        .ok()
+        .map(|v| v.CachedIsReadOnly().map(|r| !r.as_bool()))
+        .transpose()?;
+
+    // Tanlangan matn ustidan yozish ham tahrirlash hisoblanadi, shuning uchun
+    // bo'sh tanlovni shart qilmasdan faqat joriy diapazonning read-only holatini tekshiramiz.
+    let range = field
+        .GetCachedPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
+        .ok()
+        .and_then(|text| {
+            let list = text.GetSelection().ok()?;
+            (list.Length().ok()? > 0)
+                .then(|| list.GetElement(0).ok())
+                .flatten()
+        })
+        .or_else(|| {
+            field
+                .GetCachedPatternAs::<IUIAutomationTextPattern2>(UIA_TextPattern2Id)
+                .ok()
+                .and_then(|p| {
+                    let mut active = Default::default();
+                    p.GetCaretRange(&mut active)
+                        .ok()
+                        .filter(|_| active.as_bool())
+                })
+        });
+    let range_access = match range.as_ref() {
+        Some(r) => range_writable(r),
+        None => None,
+    };
+
+    let role = field.CachedAriaRole().unwrap_or_default().to_string();
+    let text_hint = field.CachedControlType()? == UIA_EditControlTypeId
+        || matches!(role.as_str(), "textbox" | "searchbox" | "combobox");
+
+    Ok(editable(writable, range_access, text_hint))
+}
+
 fn worker() {
     std::thread::spawn(|| {
         // SAFETY: COM interfeyslari shu oqimdan tashqariga chiqarilmaydi.
@@ -564,14 +633,7 @@ fn worker() {
                         ..Default::default()
                     };
                     let focus_ok = GetGUIThreadInfo(0, &mut g).is_ok() && g.hwndActive == h;
-                    let safe = focus_ok
-                        && u.GetFocusedElement()
-                            .and_then(|field| {
-                                Ok(!field.CurrentIsPassword()?.as_bool()
-                                    && field.CurrentHasKeyboardFocus()?.as_bool()
-                                    && field.CurrentIsEnabled()?.as_bool())
-                            })
-                            .unwrap_or(false);
+                    let safe = focus_ok && focus_editable(&u).unwrap_or(false);
                     if let Ok(mut guard) = SAFE.lock() {
                         if !CHECK.load(Relaxed) && GetForegroundWindow() == h {
                             *guard = safe.then_some((

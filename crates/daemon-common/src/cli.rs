@@ -1,6 +1,6 @@
 //! Umumiy CLI yordamchilari (`--pasport`, `--data`, `--selftest`, model yuklash).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use yangi_klaviyatura_engine::Engine;
 
@@ -41,11 +41,7 @@ pub fn load_launch_config(args: &[String]) -> LaunchConfig {
     let data_dir = resolve_data_dir(args);
 
     let mut engine = Engine::new();
-    let model_path = if cfg!(windows) && !data_dir.join("model.bin").exists() {
-        data_dir.join("model.ykmm")
-    } else {
-        data_dir.join("model.bin")
-    };
+    let model_path = resolve_model_path(&data_dir);
     let lexicon_path = yangi_klaviyatura_engine::lexicon::find_lexicon_path(&data_dir)
         .unwrap_or_else(|| data_dir.join("lexicon.bin"));
     let reject_path = data_dir.join("english_reject.txt");
@@ -158,7 +154,25 @@ pub fn init_daemon_state(platform_label: &str, toggle_hint: &str, cfg: LaunchCon
     state
 }
 
+/// Barcha platformalarda `model.bin` mavjud bo'lmasa `model.ykmm` ni tanlaydi,
+/// shunda paketlangan xotira-xaritalangan model macOS va Linux'da ham ishlaydi.
+fn resolve_model_path(data_dir: &Path) -> PathBuf {
+    let bin = data_dir.join("model.bin");
+    if bin.exists() {
+        return bin;
+    }
+    let ykmm = data_dir.join("model.ykmm");
+    if ykmm.exists() {
+        return ykmm;
+    }
+    bin
+}
+
 fn resolve_data_dir(args: &[String]) -> PathBuf {
+    resolve_data_dir_from(args, default_data_candidates())
+}
+
+fn resolve_data_dir_from(args: &[String], candidates: Vec<PathBuf>) -> PathBuf {
     if let Some(dir) = args
         .iter()
         .position(|a| a == "--data")
@@ -166,9 +180,8 @@ fn resolve_data_dir(args: &[String]) -> PathBuf {
     {
         return PathBuf::from(dir);
     }
-    let candidates = default_data_candidates();
     for dir in &candidates {
-        if dir.join("model.bin").exists() || (cfg!(windows) && dir.join("model.ykmm").exists()) {
+        if dir.join("model.bin").exists() || dir.join("model.ykmm").exists() {
             return dir.clone();
         }
     }
@@ -218,4 +231,45 @@ fn default_data_candidates() -> Vec<PathBuf> {
     }
     out.push(PathBuf::from("data"));
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn model_ykmm_discovered_on_all_platforms() {
+        let root = std::env::temp_dir().join(format!(
+            "yk-cli-model-discovery-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let empty_dir = root.join("empty");
+        let ykmm_dir = root.join("with_ykmm");
+        let both_dir = root.join("with_both");
+        std::fs::create_dir_all(&empty_dir).unwrap();
+        std::fs::create_dir_all(&ykmm_dir).unwrap();
+        std::fs::create_dir_all(&both_dir).unwrap();
+        std::fs::write(ykmm_dir.join("model.ykmm"), b"stub").unwrap();
+        std::fs::write(both_dir.join("model.bin"), b"stub").unwrap();
+        std::fs::write(both_dir.join("model.ykmm"), b"stub").unwrap();
+
+        let chosen = resolve_data_dir_from(&[], vec![empty_dir.clone(), ykmm_dir.clone()]);
+        assert_eq!(chosen, ykmm_dir);
+        assert_eq!(resolve_model_path(&ykmm_dir), ykmm_dir.join("model.ykmm"));
+        assert_eq!(resolve_model_path(&both_dir), both_dir.join("model.bin"));
+        assert_eq!(resolve_model_path(&empty_dir), empty_dir.join("model.bin"));
+
+        let cfg = load_launch_config(&[
+            "yangi-klaviyatura".to_string(),
+            "--data".to_string(),
+            ykmm_dir.to_string_lossy().into_owned(),
+        ]);
+        assert_eq!(cfg.model_path, ykmm_dir.join("model.ykmm"));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

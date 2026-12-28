@@ -15,6 +15,18 @@ thread_local! {
  static WINDOW:Cell<HWND>=Cell::default();
  static APPS:RefCell<Vec<String>>=RefCell::default();
  static OFFSET:Cell<usize>=const{Cell::new(0)};
+ static ICON_DIRTY:Cell<bool>=const{Cell::new(false)};
+}
+/// O'z jarayonimizning bajariluvchi fayl yo'lini keshlaydi: hook ichida `OpenProcess`
+/// chaqirmasdan Welcome va Sozlamalar oynalarini tanish uchun.
+fn own_executable() -> &'static str {
+    static OWN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    OWN.get_or_init(|| {
+        std::env::current_exe()
+            .ok()
+            .and_then(|p| p.to_str().map(str::to_lowercase))
+            .unwrap_or_else(|| "yangi-klaviyatura.exe".to_owned())
+    })
 }
 fn parse(text: &str) -> BTreeSet<String> {
     text.lines()
@@ -138,33 +150,82 @@ fn executable(pid: u32) -> String {
         String::from_utf16_lossy(&buf[..len as usize]).to_lowercase()
     }
 }
-pub fn sync() {
+fn is_shell_tray_class(class: &str) -> bool {
+    matches!(
+        class,
+        "Shell_TrayWnd"
+            | "Shell_SecondaryTrayWnd"
+            | "NotifyIconOverflowWindow"
+            | "TopLevelWindowForOverflowXamlIsland"
+            | "XamlExplorerHostIslandWindow"
+    )
+}
+/// Fokus almashganda birinchi harf tushib qolmasligi uchun joriy oynani hook ichida
+/// sinxron yangilaydi. Tray ikonkasini yangilash `Shell_NotifyIconW` IPC chaqiruvi
+/// bo'lgani uchun kechiktiriladi; `true` qaytsa chaqiruvchi `FOCUS` xabarini yuboradi.
+pub fn sync_from_hook() -> bool {
     // SAFETY: faol oynaning sinfi va jarayon identifikatorini öqiymiz.
     unsafe {
         let h = GetForegroundWindow();
         if h.0.is_null() || WINDOW.get() == h {
+            return false;
+        }
+        let mut pid = 0;
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        let mut class = [0u16; 96];
+        let n = GetClassNameW(h, &mut class);
+        if is_shell_tray_class(&String::from_utf16_lossy(&class[..n as usize])) {
+            return false;
+        }
+        let before = (blocked(), unknown());
+        WINDOW.set(h);
+        if pid == std::process::id() {
+            CURRENT.set(own_executable().to_owned());
+        } else {
+            CURRENT.set(executable(pid));
+        }
+        if before != (blocked(), unknown()) {
+            crate::popup::cancel();
+            crate::hook::reset_input();
+            ICON_DIRTY.set(true);
+            return true;
+        }
+        false
+    }
+}
+pub fn sync() {
+    let dirty = ICON_DIRTY.replace(false);
+    // SAFETY: faol oynaning sinfi va jarayon identifikatorini öqiymiz.
+    unsafe {
+        let h = GetForegroundWindow();
+        if h.0.is_null() || WINDOW.get() == h {
+            if dirty {
+                crate::hook::refresh_icon();
+            }
             return;
         }
         let mut pid = 0;
         GetWindowThreadProcessId(h, Some(&mut pid));
         let mut class = [0u16; 96];
         let n = GetClassNameW(h, &mut class);
-        if matches!(
-            String::from_utf16_lossy(&class[..n as usize]).as_str(),
-            "Shell_TrayWnd"
-                | "Shell_SecondaryTrayWnd"
-                | "NotifyIconOverflowWindow"
-                | "TopLevelWindowForOverflowXamlIsland"
-                | "XamlExplorerHostIslandWindow"
-        ) {
+        if is_shell_tray_class(&String::from_utf16_lossy(&class[..n as usize])) {
+            if dirty {
+                crate::hook::refresh_icon();
+            }
             return;
         }
         let before = (blocked(), unknown());
         WINDOW.set(h);
-        CURRENT.set(executable(pid));
+        if pid == std::process::id() {
+            CURRENT.set(own_executable().to_owned());
+        } else {
+            CURRENT.set(executable(pid));
+        }
         if before != (blocked(), unknown()) {
             crate::popup::cancel();
             crate::hook::reset_input();
+            crate::hook::refresh_icon();
+        } else if dirty {
             crate::hook::refresh_icon();
         }
     }
