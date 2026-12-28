@@ -18,7 +18,10 @@ const MUTEX_NAME: &str = "Local\\YangiKlaviyaturaDaemon";
 pub fn acquire_single_instance() -> bool {
     // SAFETY: Win32 `CreateMutexW` NUL-yakunlangan UTF-16 nom bilan chaqiriladi.
     unsafe {
-        let name: Vec<u16> = MUTEX_NAME.encode_utf16().chain(std::iter::once(0)).collect();
+        let name: Vec<u16> = MUTEX_NAME
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
         let handle = CreateMutexW(None, true, PCWSTR(name.as_ptr()));
         match handle {
             Ok(_) => {
@@ -29,10 +32,9 @@ pub fn acquire_single_instance() -> bool {
                 !already
             }
             Err(e) => {
-                // Mutexni yaratib bo'lmadi — tekshiruvni o'tkazib yuboramiz,
-                // lekin jim qoldirmaymiz (muammo bo'lishi mumkin).
+                // Yakka nusxani kafolatlay olmasak ikkinchi hook o‘rnatmaymiz.
                 eprintln!("[yangi-klaviyatura] yakka nusxa nazoratini o'rnatib bo'lmadi: {e:?}");
-                true
+                false
             }
         }
     }

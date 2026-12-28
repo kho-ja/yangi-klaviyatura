@@ -27,6 +27,13 @@ jobs:
           tar -xzf data.tar.gz -C target\release\data
           Remove-Item data.tar.gz
           cargo run --release -p yangi-klaviyatura-engine --bin build_lexicon -- --data target\release\data
+      - name: Build standalone Desktop Preview
+        shell: pwsh
+        run: ./scripts/package-desktop.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-preview
+          path: target/desktop/Yangi-Klaviyatura-Desktop-Preview-*.exe
       - name: Package Windows Setup.exe
         shell: pwsh
         run: |
@@ -58,11 +65,12 @@ jobs:
           VERSION="${GITHUB_REF_NAME#v}"
           bash scripts/package-macos-pkg.sh "$VERSION" aarch64
           STAGE="release/yangi-klaviyatura-${VERSION}-macos-aarch64"
-          mkdir -p "$STAGE/data"
+          mkdir -p "$STAGE/data" "$STAGE/assets"
           cp target/release/yangi-klaviyatura-macos "$STAGE/"
           cp scripts/install-macos.sh scripts/uninstall-macos.sh "$STAGE/"
           chmod +x "$STAGE/yangi-klaviyatura-macos" "$STAGE/install-macos.sh" "$STAGE/uninstall-macos.sh"
           cp -f target/release/data/* "$STAGE/data/"
+          cp -f crates/daemon-macos/assets/YangiKlaviyatura.icns "$STAGE/assets/"
           tar -czf "release/yangi-klaviyatura-${VERSION}-macos-aarch64.tar.gz" -C release "yangi-klaviyatura-${VERSION}-macos-aarch64"
           (cd release && shasum -a 256 "yangi-klaviyatura-${VERSION}-macos-aarch64.tar.gz" > "yangi-klaviyatura-${VERSION}-macos-aarch64.tar.gz.sha256.txt")
       - uses: actions/upload-artifact@v4
@@ -79,6 +87,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux system libraries (fontconfig)
+        run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev pkg-config
       - name: Build Linux daemon (release)
         run: cargo build --release -p yangi-klaviyatura-linux
       - name: Download model + lexicon data and build lexicon.bin
@@ -93,11 +103,12 @@ jobs:
           VERSION="${GITHUB_REF_NAME#v}"
           bash scripts/package-linux-deb.sh "$VERSION" amd64
           STAGE="release/yangi-klaviyatura-${VERSION}-linux-x86_64"
-          mkdir -p "$STAGE/data"
+          mkdir -p "$STAGE/data" "$STAGE/assets"
           cp target/release/yangi-klaviyatura-linux "$STAGE/"
           cp scripts/install-linux.sh scripts/uninstall-linux.sh "$STAGE/"
           chmod +x "$STAGE/yangi-klaviyatura-linux" "$STAGE/install-linux.sh" "$STAGE/uninstall-linux.sh"
           cp -f target/release/data/* "$STAGE/data/"
+          cp -f crates/daemon-linux/assets/* "$STAGE/assets/"
           tar -czf "release/yangi-klaviyatura-${VERSION}-linux-x86_64.tar.gz" -C release "yangi-klaviyatura-${VERSION}-linux-x86_64"
           (cd release && sha256sum "yangi-klaviyatura-${VERSION}-linux-x86_64.tar.gz" > "yangi-klaviyatura-${VERSION}-linux-x86_64.tar.gz.sha256.txt")
       - uses: actions/upload-artifact@v4
@@ -128,6 +139,11 @@ jobs:
           Eski lotin alifbosida yozilgan matnni avtomatik ravishda yangi o'zbek alifbosiga (\`ö\`, \`ğ\`, \`ş\`, \`ç\`) o'giradi — to'liq model + 947k so'zlik lug'at + Backspace undo + inglizcha \`o'clock\` himoyasi (T12) bilan.
 
           ---
+
+          ### Windows Desktop Preview
+          [![Made with Slint](https://raw.githubusercontent.com/kho-ja/yangi-klaviyatura/main/docs/assets/made-with-slint.png)](https://slint.dev/)
+
+          Yangi-Klaviyatura-Desktop-Preview paketida tizimga til qo‘shish shart emas. TSF bilan bir vaqtda ishlatmang.
 
           ### Windows 10 / 11 (TSF klaviatura)
           1. **\`Yangi-Ozbek-Klaviaturasi-${VERSION}-Setup.exe\`** ni yuklab oling va **Next → Install → Finish** bosing.

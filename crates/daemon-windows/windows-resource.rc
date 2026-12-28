@@ -1,9 +1,11 @@
 // Windows resursi — dastur "pasporti".
 // Antiviruslar nomlanish ma'lumotlarini tekshiradi: nomi, tavsifi va
 // muallifi ko'rsatilgan dastur ishonchliroq ko'rinadi.
+101 ICON "active.ico"
+102 ICON "off.ico"
 1 VERSIONINFO
-FILEVERSION 0,1,0,0
-PRODUCTVERSION 0,1,0,0
+FILEVERSION YK_VERSION_NUM
+PRODUCTVERSION YK_VERSION_NUM
 BEGIN
     BLOCK "StringFileInfo"
     BEGIN
@@ -11,12 +13,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "Yangi O'zbek Klaviaturasi"
             VALUE "FileDescription", "Yangi o'zbek alifbosiga avtomatik konvertatsiya (klaviatura yordamchisi)"
-            VALUE "FileVersion", "0.1.0"
+            VALUE "FileVersion", YK_VERSION_STR
             VALUE "InternalName", "yangi-klaviyatura"
             VALUE "LegalCopyright", "MIT litsenziyasi"
-            VALUE "OriginalFilename", "yangi-klaviyatura.exe"
+            VALUE "OriginalFilename", "yangi-klaviyatura-windows.exe"
             VALUE "ProductName", "Yangi O'zbek Klaviaturasi"
-            VALUE "ProductVersion", "0.1.0"
+            VALUE "ProductVersion", YK_VERSION_STR
         END
     END
     BLOCK "VarFileInfo"
@@ -24,3 +26,7 @@ BEGIN
         VALUE "Translation", 0x419, 1200
     END
 END
+103 ICON "old.ico"
+104 ICON "exception.ico"
+105 ICON "unavailable.ico"
+106 ICON "error.ico"

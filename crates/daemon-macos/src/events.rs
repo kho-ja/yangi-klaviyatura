@@ -36,7 +36,6 @@ pub fn inject<'a>(outputs: &'a [Output], mut emit: impl FnMut(Injection<'a>)) {
 }
 pub const KCG_ANNOTATED_SESSION_EVENT_TAP: u32 = 2;
 pub const KCG_EVENT_KEY_DOWN: u32 = 10;
-pub const KCG_EVENT_KEY_UP: u32 = 11;
 const LEFT_DOWN: u32 = 1;
 const RIGHT_DOWN: u32 = 3;
 const OTHER_DOWN: u32 = 25;
@@ -45,7 +44,9 @@ const MOUSE_DOWN: u64 = (1 << LEFT_DOWN) | (1 << RIGHT_DOWN) | (1 << OTHER_DOWN)
 pub fn resets_word(kind: u32) -> bool {
     matches!(kind, LEFT_DOWN | RIGHT_DOWN | OTHER_DOWN)
 }
-pub const MASK: u64 = MOUSE_DOWN | (1 << KCG_EVENT_KEY_DOWN) | (1 << KCG_EVENT_KEY_UP);
+/// Faqat `KeyDown` va sichqoncha bosilishini tinglaymiz: `KeyUp` ishlov bermagani uchun
+/// ortiqcha callback chaqiruvlarini oldini olamiz.
+pub const MASK: u64 = MOUSE_DOWN | (1 << KCG_EVENT_KEY_DOWN);
 
 #[test]
 fn subscribe_to_keys_and_reset_only_on_mouse_down() {
@@ -53,7 +54,7 @@ fn subscribe_to_keys_and_reset_only_on_mouse_down() {
     for kind in 0..64 {
         assert_eq!(
             MASK & (1 << kind) != 0,
-            matches!(kind, 1 | 3 | 10 | 11 | 25)
+            matches!(kind, 1 | 3 | 10 | 25)
         );
         assert_eq!(resets_word(kind), matches!(kind, 1 | 3 | 25));
     }

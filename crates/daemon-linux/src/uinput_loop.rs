@@ -3,91 +3,62 @@
 //! Ishlash uchun joriy foydalanuvchida `/dev/input/event*` (`input` guruhi) va
 //! `/dev/uinput` (udev qoidasi) ruxsatlari bo'lishi kerak.
 
-use std::collections::HashSet;
 use std::os::fd::AsRawFd;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
 use evdev::uinput::{VirtualDevice, VirtualDeviceBuilder};
-use evdev::{AttributeSet, Device, EventType, InputEvent, Key};
+use evdev::{AttributeSet, Device, EventType, InputEvent, Key, LedType};
 use yangi_klaviyatura_core::Output;
-use yangi_klaviyatura_daemon_common::action::{self, Action, DaemonState, KeyEvent};
+use yangi_klaviyatura_daemon_common::action::{Action, DaemonState, KeyEvent};
 
+use crate::desktop::Desktop;
 use crate::keymap::{
-    char_to_evdev_stroke, evdev_code_to_char, evdev_code_to_vk, unicode_hex_keys, KEY_BACKSPACE,
-    KEY_CAPSLOCK, KEY_ENTER, KEY_LEFTALT, KEY_LEFTCTRL, KEY_LEFTMETA, KEY_LEFTSHIFT, KEY_RIGHTALT,
-    KEY_RIGHTCTRL, KEY_RIGHTMETA, KEY_RIGHTSHIFT, KEY_U,
+    evdev_code_to_char, key_event_vk, plan_injection, unicode_hex_keys, Injection, Modifiers,
+    KEY_BACKSPACE, KEY_ENTER, KEY_LEFTCTRL, KEY_LEFTSHIFT, KEY_RIGHTSHIFT, KEY_U,
 };
+use crate::panel::Panel;
+use crate::settings::{load_prefs, save_prefs};
 
 const VIRTUAL_DEVICE_NAME: &str = "Yangi O'zbek Klaviaturasi";
 
 static RUNNING: AtomicBool = AtomicBool::new(true);
-static DEBUG: AtomicBool = AtomicBool::new(false);
-
-pub fn set_debug(enabled: bool) {
-    DEBUG.store(enabled, Ordering::Relaxed);
-}
-
 extern "C" fn handle_signal(_sig: libc::c_int) {
     RUNNING.store(false, Ordering::SeqCst);
 }
 
-#[derive(Default)]
-struct Modifiers {
-    lshift: bool,
-    rshift: bool,
-    lctrl: bool,
-    rctrl: bool,
-    lalt: bool,
-    ralt: bool,
-    lmeta: bool,
-    rmeta: bool,
-    caps_lock: bool,
-}
+/// Linux `evdev` + `uinput` asosiy hodisa siklini ishga tushiradi.
+///
+/// `headless == true` bo'lganda GTK yordamchisi (`panel.py`) ishga tushirilmaydi;
+/// odatdagi rejimda `panel.py` ishga tushmasa ham konvertatsiya to'xtab qolmasdan
+/// headless zaxira rejimida davom etadi.
+pub fn run(
+    state: DaemonState,
+    dictionary: Option<crate::completion::Dictionary>,
+    has_model: bool,
+    auto_capitalize: bool,
+    fallback_summary: String,
+    headless: bool,
+) -> i32 {
+    RUNNING.store(true, Ordering::SeqCst);
 
-impl Modifiers {
-    fn shift(&self) -> bool {
-        self.lshift || self.rshift
-    }
-    fn ctrl(&self) -> bool {
-        self.lctrl || self.rctrl
-    }
-    fn alt(&self) -> bool {
-        self.lalt || self.ralt
-    }
-    fn meta(&self) -> bool {
-        self.lmeta || self.rmeta
-    }
-
-    fn update(&mut self, code: u16, value: i32) -> bool {
-        let pressed = value != 0;
-        match code {
-            KEY_LEFTSHIFT => self.lshift = pressed,
-            KEY_RIGHTSHIFT => self.rshift = pressed,
-            KEY_LEFTCTRL => self.lctrl = pressed,
-            KEY_RIGHTCTRL => self.rctrl = pressed,
-            KEY_LEFTALT => self.lalt = pressed,
-            KEY_RIGHTALT => self.ralt = pressed,
-            KEY_LEFTMETA => self.lmeta = pressed,
-            KEY_RIGHTMETA => self.rmeta = pressed,
-            KEY_CAPSLOCK => {
-                if value == 1 {
-                    self.caps_lock = !self.caps_lock;
-                }
-            }
-            _ => return false,
-        }
-        true
-    }
-}
-
-pub fn run(mut state: DaemonState) {
     // SAFETY: `handle_signal` faqat async-signal-safe `AtomicBool::store` bajaradi.
     unsafe {
         libc::signal(libc::SIGINT, handle_signal as *const () as usize);
         libc::signal(libc::SIGTERM, handle_signal as *const () as usize);
     }
+
+    let prefs = load_prefs();
+    let show_welcome = !prefs.seen;
+    let mut desktop = Desktop::new(
+        state,
+        dictionary,
+        prefs,
+        has_model,
+        auto_capitalize,
+        fallback_summary,
+    );
 
     // Terminalda Enter bosib ishga tushirilganda Enter qo'yib yuborilishini kutamiz.
     thread::sleep(Duration::from_millis(150));
@@ -95,8 +66,10 @@ pub fn run(mut state: DaemonState) {
     let mut keyboards = find_keyboards();
     if keyboards.is_empty() {
         eprintln!("[yangi-klaviyatura] hech qanday klaviatura topilmadi (/dev/input/event*).");
-        eprintln!("  Foydalanuvchini 'input' guruhiga qo'shing yoki docs/install-linux.md ni ko'ring.");
-        std::process::exit(1);
+        eprintln!(
+            "  Foydalanuvchini 'input' guruhiga qo'shing yoki docs/install-linux.md ni ko'ring."
+        );
+        return 1;
     }
 
     let mut vdev = match create_virtual_keyboard() {
@@ -104,23 +77,50 @@ pub fn run(mut state: DaemonState) {
         Err(e) => {
             eprintln!("[yangi-klaviyatura] /dev/uinput ochilmadi: {e}");
             eprintln!("  udev qoidasini o'rnating (scripts/install-linux.sh).");
-            std::process::exit(1);
+            return 1;
         }
     };
 
-    for (path, dev) in &mut keyboards {
+    let mut mods = Modifiers::default();
+    keyboards.retain_mut(|(path, dev)| {
         if let Err(e) = dev.grab() {
             eprintln!("[yangi-klaviyatura] ogohlantirish: {path} grab qilinmadi: {e}");
+            false
         } else {
+            // Apparat CapsLock LED holatini boshlang'ich modifier bilan sinxronlaymiz.
+            if let Ok(leds) = dev.get_led_state() {
+                if leds.contains(LedType::LED_CAPSL) {
+                    mods.set_caps_lock(true);
+                }
+            }
             println!(
                 "[yangi-klaviyatura] ulandi: {} ({path})",
                 dev.name().unwrap_or("klaviatura")
             );
+            true
         }
+    });
+    if keyboards.is_empty() {
+        return 1;
     }
 
-    let mut mods = Modifiers::default();
-    let mut swallowed_down: HashSet<u16> = HashSet::new();
+    let mut panel = if headless {
+        println!("[yangi-klaviyatura] headless rejim (--headless): GTK yordamchisi o'chirilgan.");
+        None
+    } else {
+        match Panel::start(show_welcome) {
+            Ok(mut p) => {
+                p.update_all(&desktop);
+                Some(p)
+            }
+            Err(e) => {
+                eprintln!(
+                    "[yangi-klaviyatura] ogohlantirish: GTK yordamchisi ishga tushmadi ({e}); headless rejimda davom etiladi."
+                );
+                None
+            }
+        }
+    };
 
     println!("[yangi-klaviyatura] Linux evdev+uinput faol (Ctrl+C — to'xtatish).");
 
@@ -135,7 +135,21 @@ pub fn run(mut state: DaemonState) {
             .collect();
 
         // SAFETY: `pollfds` yaroqli `libc::pollfd` massivi va uning uzunligi aniq berilgan.
-        let ready = unsafe { libc::poll(pollfds.as_mut_ptr(), pollfds.len() as libc::nfds_t, 100) };
+        let ready = unsafe { libc::poll(pollfds.as_mut_ptr(), pollfds.len() as libc::nfds_t, 20) };
+        if let Some(p) = panel.as_mut() {
+            let outcome = p.poll(&mut desktop);
+            if !outcome.outputs.is_empty() {
+                if let Err(e) = emit_outputs(&mut vdev, &outcome.outputs, &mods) {
+                    eprintln!("[yangi-klaviyatura] uinput yozish xatosi: {e}");
+                    desktop.error = true;
+                    p.show_osd(&desktop, "error");
+                    p.update_all(&desktop);
+                }
+            }
+            if !outcome.running {
+                break;
+            }
+        }
         if ready <= 0 {
             continue;
         }
@@ -163,34 +177,49 @@ pub fn run(mut state: DaemonState) {
                     continue;
                 }
 
-                // Yutilgan tugmaning qo'yilishini ham yutamiz.
-                if value == 0 && swallowed_down.remove(&code) {
+                if value == 0 {
+                    if !mods.should_swallow(code, 0) {
+                        let _ = vdev.emit(&[ev]);
+                    }
+                    continue;
+                }
+                if value == 2 && mods.should_swallow(code, 2) {
                     continue;
                 }
 
-                // Super/Meta bosilgan — desktop shortcutlariga tegmaymiz.
+                let ctrl = mods.ctrl();
+                let alt = mods.alt();
+                let shift = mods.shift();
+
                 if mods.meta() {
-                    if value == 1 {
-                        state.engine.reset_word();
+                    desktop.reset();
+                    if let Some(p) = panel.as_mut() {
+                        p.update_popup(&desktop);
                     }
                     let _ = vdev.emit(&[ev]);
                     continue;
                 }
 
-                let down = value == 1 || value == 2;
-                let ctrl = mods.ctrl();
-                let alt = mods.alt();
-                let shift = mods.shift();
-                let ch = if down && !ctrl && !alt {
-                    evdev_code_to_char(code, shift, mods.caps_lock)
+                if let Some(command) = mods.shortcut(code, value) {
+                    if let Some(p) = panel.as_mut() {
+                        p.command(&mut desktop, command);
+                    } else if desktop.command(command) {
+                        let _ = save_prefs(&desktop.prefs());
+                    }
+                    mods.swallow(code);
+                    continue;
+                }
+
+                let ch = if !ctrl && !alt {
+                    evdev_code_to_char(code, shift, mods.caps_lock())
                 } else {
                     None
                 };
-                let vk = evdev_code_to_vk(code);
+                let vk = key_event_vk(code, ch);
 
                 let key_event = KeyEvent {
                     vk,
-                    down,
+                    down: true,
                     injected: false,
                     ctrl,
                     alt,
@@ -198,19 +227,12 @@ pub fn run(mut state: DaemonState) {
                     ch,
                 };
 
-                let was_enabled = state.enabled;
-                let act = action::decide(&key_event, &mut state);
-                if state.enabled != was_enabled {
-                    println!(
-                        "[yangi-klaviyatura] holat: {}",
-                        if state.enabled { "YOQILDI" } else { "O'CHIRILDI" }
-                    );
-                }
-
-                if DEBUG.load(Ordering::Relaxed) && down {
-                    eprintln!(
-                        "[debug] code={code} vk={vk:#04x} ch={ch:?} ctrl={ctrl} alt={alt} shift={shift} -> {act:?}"
-                    );
+                // AT-SPI fail-open: faqat aniq parol maydoni yoki istisno ilovada konvertatsiya to'xtaydi.
+                let allowed =
+                    !panel.as_ref().is_some_and(Panel::is_password) && !desktop.is_excluded();
+                let act = desktop.press(code, key_event, allowed);
+                if let Some(p) = panel.as_mut() {
+                    p.update_popup(&desktop);
                 }
 
                 match act {
@@ -218,10 +240,17 @@ pub fn run(mut state: DaemonState) {
                         let _ = vdev.emit(&[ev]);
                     }
                     Action::Execute(outputs) => {
-                        if down {
-                            swallowed_down.insert(code);
+                        mods.swallow(code);
+                        if !outputs.is_empty() {
+                            if let Err(e) = emit_outputs(&mut vdev, &outputs, &mods) {
+                                eprintln!("[yangi-klaviyatura] uinput yozish xatosi: {e}");
+                                desktop.error = true;
+                                if let Some(p) = panel.as_mut() {
+                                    p.show_osd(&desktop, "error");
+                                    p.update_all(&desktop);
+                                }
+                            }
                         }
-                        emit_outputs(&mut vdev, &outputs, &mods);
                     }
                 }
             }
@@ -231,7 +260,9 @@ pub fn run(mut state: DaemonState) {
     for (_, dev) in &mut keyboards {
         let _ = dev.ungrab();
     }
+    drop(panel);
     println!("[yangi-klaviyatura] to'xtatildi, klaviaturalar bo'shatildi.");
+    0
 }
 
 fn find_keyboards() -> Vec<(String, Device)> {
@@ -263,70 +294,73 @@ fn create_virtual_keyboard() -> std::io::Result<VirtualDevice> {
         .build()
 }
 
-fn emit_key(vdev: &mut VirtualDevice, code: u16, pressed: bool) {
+fn emit_key(vdev: &mut VirtualDevice, code: u16, pressed: bool) -> std::io::Result<()> {
     let ev = InputEvent::new(EventType::KEY, code, if pressed { 1 } else { 0 });
-    let _ = vdev.emit(&[ev]);
+    vdev.emit(&[ev])
 }
 
-fn tap_key(vdev: &mut VirtualDevice, code: u16) {
-    emit_key(vdev, code, true);
-    emit_key(vdev, code, false);
+fn tap_key(vdev: &mut VirtualDevice, code: u16) -> std::io::Result<()> {
+    emit_key(vdev, code, true)?;
+    emit_key(vdev, code, false)
 }
 
-fn emit_outputs(vdev: &mut VirtualDevice, outputs: &[Output], mods: &Modifiers) {
+fn emit_outputs(
+    vdev: &mut VirtualDevice,
+    outputs: &[Output],
+    mods: &Modifiers,
+) -> std::io::Result<()> {
+    let steps = plan_injection(outputs, mods.caps_lock());
     // Agar Shift bosilib turgan bo'lsa, vaqtinchalik bo'shatamiz.
-    if mods.lshift {
-        emit_key(vdev, KEY_LEFTSHIFT, false);
+    if mods.lshift() {
+        emit_key(vdev, KEY_LEFTSHIFT, false)?;
     }
-    if mods.rshift {
-        emit_key(vdev, KEY_RIGHTSHIFT, false);
+    if mods.rshift() {
+        emit_key(vdev, KEY_RIGHTSHIFT, false)?;
     }
 
-    for output in outputs {
-        match output {
-            Output::Insert(text) => emit_text(vdev, text),
-            Output::Replace {
-                delete_before,
-                text,
-            } => {
-                for _ in 0..*delete_before {
-                    tap_key(vdev, KEY_BACKSPACE);
+    let mut result = Ok(());
+    for step in steps {
+        result = match step {
+            Injection::Delete => tap_key(vdev, KEY_BACKSPACE),
+            Injection::Pause(d) => {
+                thread::sleep(d);
+                Ok(())
+            }
+            Injection::Key(code, need_shift) => {
+                if need_shift {
+                    emit_key(vdev, KEY_LEFTSHIFT, true)?;
                 }
-                emit_text(vdev, text);
+                let r = tap_key(vdev, code);
+                if need_shift {
+                    let _ = emit_key(vdev, KEY_LEFTSHIFT, false);
+                }
+                r
             }
+            Injection::UnicodeHex(ch) => {
+                // Non-ASCII Unicode (ö, ğ, ş, ç, ...): standart Linux Ctrl+Shift+U <hex> Enter
+                emit_key(vdev, KEY_LEFTCTRL, true)?;
+                emit_key(vdev, KEY_LEFTSHIFT, true)?;
+                tap_key(vdev, KEY_U)?;
+                emit_key(vdev, KEY_LEFTSHIFT, false)?;
+                emit_key(vdev, KEY_LEFTCTRL, false)?;
+                for hex_code in unicode_hex_keys(ch) {
+                    tap_key(vdev, hex_code)?;
+                }
+                let r = tap_key(vdev, KEY_ENTER);
+                thread::sleep(Duration::from_millis(2));
+                r
+            }
+        };
+        if result.is_err() {
+            break;
         }
     }
 
-    if mods.lshift {
-        emit_key(vdev, KEY_LEFTSHIFT, true);
+    if mods.lshift() {
+        let _ = emit_key(vdev, KEY_LEFTSHIFT, true);
     }
-    if mods.rshift {
-        emit_key(vdev, KEY_RIGHTSHIFT, true);
+    if mods.rshift() {
+        let _ = emit_key(vdev, KEY_RIGHTSHIFT, true);
     }
-}
-
-fn emit_text(vdev: &mut VirtualDevice, text: &str) {
-    for ch in text.chars() {
-        if let Some((code, need_shift)) = char_to_evdev_stroke(ch) {
-            if need_shift {
-                emit_key(vdev, KEY_LEFTSHIFT, true);
-            }
-            tap_key(vdev, code);
-            if need_shift {
-                emit_key(vdev, KEY_LEFTSHIFT, false);
-            }
-        } else {
-            // Non-ASCII Unicode (ö, ğ, ş, ç, ...): standart Linux Ctrl+Shift+U <hex> Enter
-            emit_key(vdev, KEY_LEFTCTRL, true);
-            emit_key(vdev, KEY_LEFTSHIFT, true);
-            tap_key(vdev, KEY_U);
-            emit_key(vdev, KEY_LEFTSHIFT, false);
-            emit_key(vdev, KEY_LEFTCTRL, false);
-            for hex_code in unicode_hex_keys(ch) {
-                tap_key(vdev, hex_code);
-            }
-            tap_key(vdev, KEY_ENTER);
-            thread::sleep(Duration::from_millis(2));
-        }
-    }
+    result
 }

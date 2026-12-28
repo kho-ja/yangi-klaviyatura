@@ -2,6 +2,7 @@
 # Does not register or install a TSF service.
 [CmdletBinding()]
 param(
+    [switch]$EnglishProbe,
     [string]$Configuration = 'Release',
     [string]$Target = 'x86_64-pc-windows-msvc'
 )
@@ -21,6 +22,10 @@ if (-not $cmake) { throw 'cmake topilmadi; Visual Studio C++ CMake tools yoki CM
 & $cargo build --manifest-path (Join-Path $repoRoot 'Cargo.toml') --release -p yangi-klaviyatura-core -p yangi-klaviyatura-engine --target $Target
 if ($LASTEXITCODE -ne 0) { throw "Rust core/engine build failed ($LASTEXITCODE)" }
 
+if ($EnglishProbe) {
+    & $cargo build --manifest-path (Join-Path $repoRoot 'Cargo.toml') --release -p yangi-klaviyatura-windows --lib --target $Target
+    if ($LASTEXITCODE) { throw 'TSF UI build failed' }
+}
 $rustLib = Join-Path $repoRoot "target\$Target\release\yangi_klaviyatura_core.lib"
 if (-not (Test-Path $rustLib)) { throw "Rust core static library not found: $rustLib" }
 $rustEngineLib = Join-Path $repoRoot "target\$Target\release\yangi_klaviyatura_engine.lib"
@@ -42,6 +47,7 @@ if (Test-Path $vswhere) {
         }
     }
 }
+$configureArgs += "-DYK_ENGLISH_PROBE=$([int]$EnglishProbe.IsPresent)"
 & $cmake @configureArgs
 if ($LASTEXITCODE -ne 0) { throw "CMake configure failed ($LASTEXITCODE)" }
 & $cmake --build $buildDir --config $Configuration

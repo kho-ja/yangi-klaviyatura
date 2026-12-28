@@ -138,6 +138,13 @@ impl Default for DaemonState {
 }
 
 impl DaemonState {
+    /// Tray va tezkor tugma uchun umumiy holat almashinuvi.
+    pub fn toggle(&mut self) -> bool {
+        self.enabled = !self.enabled;
+        self.engine.reset_word();
+        self.enabled
+    }
+
     pub fn new() -> Self {
         Self {
             engine: Engine::new(),
@@ -192,13 +199,12 @@ pub fn decide(event: &KeyEvent, state: &mut DaemonState) -> Action {
     // bosilish bitta almashuv beradi. `y_held` tekshiruvi bo'lmasa,
     // foydalanuvchi tugmani ushlab turganda klaviatura takrori (autorepeat)
     // vositani bir necha marta bir ketda almashtirdi.
-    if event.vk == vk::Y {
+    // `!event.shift` sharti Ctrl+Alt+Shift+Y kabi boshqa ilova yorliqlarini
+    // buzmaslik uchun kerak.
+    if event.vk == vk::Y && (!event.down || (event.ctrl && event.alt && !event.shift)) {
         if event.down {
-            if event.ctrl && event.alt && !state.y_held {
-                state.enabled = !state.enabled;
-                // Holat o'zgarganda so'z holati tozalanadi — keyingi so'z
-                // to'g'ri boshlanadi.
-                state.engine.reset_word();
+            if event.ctrl && event.alt && !event.shift && !state.y_held {
+                state.toggle();
                 state.y_held = true;
             }
         } else {
@@ -207,7 +213,7 @@ pub fn decide(event: &KeyEvent, state: &mut DaemonState) -> Action {
         return Action::PassThrough;
     }
 
-    if !event.down {
+    if !state.enabled || !event.down {
         return Action::PassThrough;
     }
 
@@ -229,10 +235,6 @@ pub fn decide(event: &KeyEvent, state: &mut DaemonState) -> Action {
         return Action::PassThrough;
     }
 
-    // O'chirilgan vosita — hech narsani konvertatsiya qilmaydi.
-    if !state.enabled {
-        return Action::PassThrough;
-    }
 
     // Ctrl/Alt bilan birga bosilgan tugmalar — ilova shortcut'lari.
     // Ulariga tegilmaydi.
@@ -245,9 +247,11 @@ pub fn decide(event: &KeyEvent, state: &mut DaemonState) -> Action {
     // shu yerning o'zida yutamiz, bevosita Unicode harfni yuboramiz va
     // so'z holatini tozalaymiz.
     if event.shift {
-        if let Some(entry) = state.fallback_keys.iter().find(|entry| entry.vk == event.vk) {
-            state.engine.reset_word();
-            return Action::Execute(vec![Output::Insert(entry.output.to_string())]);
+        if let Some(target_vk) = fallback_vk(event) {
+            if let Some(entry) = state.fallback_keys.iter().find(|entry| entry.vk == target_vk) {
+                state.engine.reset_word();
+                return Action::Execute(vec![Output::Insert(entry.output.to_string())]);
+            }
         }
     }
 
@@ -262,6 +266,20 @@ pub fn decide(event: &KeyEvent, state: &mut DaemonState) -> Action {
         Action::Execute(outputs)
     } else {
         Action::PassThrough
+    }
+}
+
+/// Shift-zaxira tugmasini moslashtirish uchun virtual key kodini aniqlaydi.
+///
+/// QWERTY bo'lmagan lotin tartiblarida (Dvorak, Colemak, AZERTY) jismoniy tugma kodi
+/// emas, haqiqiy lotin harfi ishlashi uchun `event.ch` ustuvor olinadi; kirill yoki
+/// boshqa lotin bo'lmagan belgilar esa zaxira qoidani noto'g'ri ishga tushirmasligi
+/// uchun rad etiladi.
+fn fallback_vk(event: &KeyEvent) -> Option<u32> {
+    match event.ch {
+        Some(ch) if ch.is_ascii_alphabetic() => Some(ch.to_ascii_uppercase() as u32),
+        Some(_) => None,
+        None => Some(event.vk),
     }
 }
 
@@ -284,6 +302,16 @@ mod tests {
     use super::*;
 
     /// Test yadrosi: lug'atli model (lug'at kichik, model yo'q).
+    #[test]
+    fn tray_toggle_clears_partial_word_and_passes_backspace() {
+        let mut s = state();
+        decide(&KeyEvent::char_down(0x4f, 'o'), &mut s);
+        assert!(!s.toggle());
+        assert_eq!(decide(&KeyEvent::special_down(vk::BACK), &mut s), Action::PassThrough);
+        assert!(s.toggle());
+        assert_eq!(decide(&KeyEvent::char_down(0xde, '’'), &mut s), Action::PassThrough);
+    }
+
     fn state() -> DaemonState {
         DaemonState::new()
     }
@@ -369,6 +397,37 @@ mod tests {
     }
 
     #[test]
+    fn shift_zaxira_tugmasi_kirill_tartibida_ishlamaydi() {
+        let mut s = state();
+        s.set_fallback_keys(vec![FallbackKey {
+            vk: 0x58,
+            output: 'ş',
+        }]);
+        // Jismoniy X tugmasi (0x58) kirill tartibida 'Ч' beradi — zaxira qoida
+        // noto'g'ri ishga tushmasligi kerak.
+        let cyrillic = KeyEvent::char_down(0x58, 'Ч').with_modifiers(false, false, true);
+        assert_eq!(decide(&cyrillic, &mut s), Action::PassThrough);
+    }
+
+    #[test]
+    fn shift_zaxira_tugmasi_qwerty_bolmagan_tartibda_harfga_qaraydi() {
+        let mut s = state();
+        s.set_fallback_keys(vec![FallbackKey {
+            vk: 0x58,
+            output: 'ş',
+        }]);
+        // Masalan, Dvorak'da jismoniy B (0x42) tugmasi 'X' beradi -> 'ş' yozilishi kerak.
+        let dvorak_x = KeyEvent::char_down(0x42, 'X').with_modifiers(false, false, true);
+        assert_eq!(
+            decide(&dvorak_x, &mut s),
+            Action::Execute(vec![Output::Insert("ş".to_string())])
+        );
+        // Jismoniy X (0x58) tugmasi esa Dvorak'da 'Q' beradi -> 'ş' yozilmasligi kerak.
+        let dvorak_q = KeyEvent::char_down(0x58, 'Q').with_modifiers(false, false, true);
+        assert_eq!(decide(&dvorak_q, &mut s), Action::PassThrough);
+    }
+
+    #[test]
     fn kursor_tugmalari_so_zni_to_xtatadi() {
         for key in [vk::LEFT, vk::RIGHT, vk::HOME, vk::END, vk::UP, vk::DOWN, vk::DELETE] {
             let mut s = state();
@@ -376,6 +435,13 @@ mod tests {
             let action = decide(&KeyEvent::special_down(key), &mut s);
             assert_eq!(action, Action::PassThrough, "vk={key:#x}");
         }
+    }
+
+    #[test]
+    fn plain_y_is_part_of_the_completion_prefix() {
+        let mut s = state();
+        decide(&KeyEvent::char_down(vk::Y, 'y'), &mut s);
+        assert_eq!(s.engine.completion_prefix(), "y");
     }
 
     #[test]
@@ -412,6 +478,21 @@ mod tests {
         decide(&KeyEvent::special_down(vk::Y).with_modifiers(false, true, false), &mut s);
         decide(&KeyEvent::special_down(vk::Y).with_modifiers(false, false, true), &mut s);
         assert!(s.enabled, "Ctrl+Alt'siz Y vositani almashirmasligi kerak");
+    }
+
+    #[test]
+    fn ctrl_alt_shift_y_almashmaydi() {
+        let mut s = state();
+        assert!(s.enabled);
+        let action = decide(
+            &KeyEvent::special_down(vk::Y).with_modifiers(true, true, true),
+            &mut s,
+        );
+        assert_eq!(action, Action::PassThrough);
+        assert!(
+            s.enabled,
+            "Ctrl+Alt+Shift+Y vositani almashirmasligi kerak"
+        );
     }
 
     #[test]

@@ -19,6 +19,14 @@ trap 'rm -rf "$TMP_DIR"' EXIT
 
 case "$OS" in
     Darwin)
+        case "$ARCH" in
+            arm64|aarch64) ;;
+            *)
+                echo "Prebuilt macOS packages are currently Apple Silicon (arm64) only (detected: $ARCH)." >&2
+                echo "Build from source with: git clone https://github.com/${REPO} && bash yangi-klaviyatura/scripts/install-macos.sh" >&2
+                exit 1
+                ;;
+        esac
         PKG="Yangi-Ozbek-Klaviaturasi-${VERSION}-macos-aarch64.pkg"
         echo "Downloading ${PKG}..."
         curl -fSL "${BASE_URL}/${PKG}" -o "${TMP_DIR}/${PKG}"
@@ -27,7 +35,7 @@ case "$OS" in
         echo ""
         echo "Installed Yangi O'zbek Klaviaturasi ${TAG}!"
         echo "When the Accessibility dialog appears, click 'Open System Settings' and enable it."
-        echo "Toggle on/off anytime with: Ctrl+Option+Y"
+        echo "Toggle on/off anytime with: Ctrl+Option+Y (switch script: Ctrl+Option+L)"
         ;;
     Linux)
         if [ "$ARCH" != "x86_64" ]; then
@@ -50,7 +58,8 @@ case "$OS" in
         fi
         echo ""
         echo "Installed Yangi O'zbek Klaviaturasi ${TAG}!"
-        echo "Toggle on/off anytime with: Ctrl+Alt+Y"
+        echo "Toggle on/off anytime with: Ctrl+Alt+Y (switch script: Ctrl+Alt+L)"
+        echo "NOTE: If you were just added to the 'input' group, log out and log back in once so it takes effect."
         ;;
     *)
         echo "Unsupported OS: $OS. See https://github.com/${REPO}/releases/latest" >&2

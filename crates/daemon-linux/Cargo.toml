@@ -6,6 +6,7 @@ license.workspace = true
 description = "Linux daemon: evdev + uinput orqali (Wayland va X11) yangi o'zbek alifbosiga konvertatsiya"
 
 [dependencies]
+yk-desktop-ui = { path = "../desktop-ui" }
 yangi-klaviyatura-core = { path = "../core" }
 yangi-klaviyatura-daemon-common = { path = "../daemon-common" }
 yangi-klaviyatura-engine = { path = "../engine" }

@@ -1,12 +1,17 @@
-//! Linux `input-event-codes.h` (evdev) ↔ `daemon_common::action::vk` va Unicode ketma-ketliklari.
+//! Linux `input-event-codes.h` (evdev) ↔ `daemon_common::action::vk`, modifierlar va kiritish rejasi.
 //!
-//! Platformadan mustaqil modul — Windows va macOS'da ham test qilinadi.
+//! Platformadan mustaqil modul — Windows va macOS'da ham to'liq test qilinadi.
 
 #![allow(dead_code)]
 
+use std::collections::HashSet;
+use std::time::Duration;
+
+use yangi_klaviyatura_core::Output;
 use yangi_klaviyatura_daemon_common::action::vk;
 
 // Standart Linux `input-event-codes.h` kodlari.
+pub const KEY_ESC: u16 = 1;
 pub const KEY_1: u16 = 2;
 pub const KEY_2: u16 = 3;
 pub const KEY_3: u16 = 4;
@@ -63,14 +68,17 @@ pub const KEY_RIGHTSHIFT: u16 = 54;
 pub const KEY_LEFTALT: u16 = 56;
 pub const KEY_SPACE: u16 = 57;
 pub const KEY_CAPSLOCK: u16 = 58;
+pub const KEY_KPENTER: u16 = 96;
 pub const KEY_RIGHTCTRL: u16 = 97;
 pub const KEY_RIGHTALT: u16 = 100;
 pub const KEY_HOME: u16 = 102;
 pub const KEY_UP: u16 = 103;
+pub const KEY_PAGEUP: u16 = 104;
 pub const KEY_LEFT: u16 = 105;
 pub const KEY_RIGHT: u16 = 106;
 pub const KEY_END: u16 = 107;
 pub const KEY_DOWN: u16 = 108;
+pub const KEY_PAGEDOWN: u16 = 109;
 pub const KEY_DELETE: u16 = 111;
 pub const KEY_LEFTMETA: u16 = 125;
 pub const KEY_RIGHTMETA: u16 = 126;
@@ -114,6 +122,21 @@ pub fn evdev_code_to_vk(code: u16) -> u32 {
         KEY_DOWN => vk::DOWN,
         _ => 0,
     }
+}
+
+/// `KeyEvent.vk` qiymatini belgi ustuvorligi bilan aniqlaydi.
+///
+/// QWERTY bo'lmagan lotin tartiblarida (Dvorak/Colemak) Shift-qoidalar to'g'ri ishlashi va
+/// kirill yoki boshqa nolotin belgilar jismoniy tugma kodi orqali xato ishga tushmasligi
+/// uchun, `ch` berilganda faqat ASCII lotin harflari VK ga aylantiriladi.
+pub fn key_event_vk(code: u16, ch: Option<char>) -> u32 {
+    if let Some(c) = ch {
+        if c.is_ascii_alphabetic() {
+            return vk::A + (c.to_ascii_uppercase() as u32 - b'A' as u32);
+        }
+        return 0;
+    }
+    evdev_code_to_vk(code)
 }
 
 /// US-QWERTY bo'yicha evdev tugma kodini belgiga aylantiradi.
@@ -175,7 +198,7 @@ pub fn evdev_code_to_char(code: u16, shift: bool, caps_lock: bool) -> Option<cha
         KEY_DOT => ('.', '>'),
         KEY_SLASH => ('/', '?'),
         KEY_SPACE => (' ', ' '),
-        KEY_ENTER => ('\n', '\n'),
+        KEY_ENTER | KEY_KPENTER => ('\n', '\n'),
         KEY_TAB => ('\t', '\t'),
         _ => return None,
     };
@@ -292,6 +315,159 @@ pub fn unicode_hex_keys(ch: char) -> Vec<u16> {
         .collect()
 }
 
+/// Modifier tugmalari, CapsLock va yutilgan bosilishlar holatini kuzatadi.
+///
+/// Linux `evdev` dan ajratilgan, shunda shortcut, autorepeat va CapsLock mantiqi
+/// macOS/Windows CI da ham bevosita test qilinadi.
+#[derive(Debug, Default)]
+pub struct Modifiers {
+    lshift: bool,
+    rshift: bool,
+    lctrl: bool,
+    rctrl: bool,
+    lalt: bool,
+    ralt: bool,
+    lmeta: bool,
+    rmeta: bool,
+    caps_lock: bool,
+    swallowed_down: HashSet<u16>,
+}
+
+impl Modifiers {
+    pub fn shift(&self) -> bool {
+        self.lshift || self.rshift
+    }
+    pub fn lshift(&self) -> bool {
+        self.lshift
+    }
+    pub fn rshift(&self) -> bool {
+        self.rshift
+    }
+    pub fn ctrl(&self) -> bool {
+        self.lctrl || self.rctrl
+    }
+    pub fn alt(&self) -> bool {
+        self.lalt || self.ralt
+    }
+    pub fn meta(&self) -> bool {
+        self.lmeta || self.rmeta
+    }
+    pub fn caps_lock(&self) -> bool {
+        self.caps_lock
+    }
+
+    /// Klaviatura ulanganda apparat LED holati bilan boshlang'ich CapsLock ni sinxronlaydi.
+    pub fn set_caps_lock(&mut self, on: bool) {
+        self.caps_lock = on;
+    }
+
+    /// `Ctrl+LAlt+Y` (yoqish/o'chirish) va `Ctrl+LAlt+L` (eski yozuv) yorliqlarini taniydi.
+    ///
+    /// `ralt` (AltGr) va `shift`/`meta` rad etiladi, shunda Yevropa klaviaturalaridagi
+    /// AltGr belgilari va ilova shortcutlari (masalan, `Ctrl+Alt+Shift+Y`) buzilmaydi.
+    pub fn shortcut(&self, code: u16, value: i32) -> Option<&'static str> {
+        if value != 1 || !self.ctrl() || !self.lalt || self.ralt || self.shift() || self.meta() {
+            return None;
+        }
+        match code {
+            KEY_L => Some("alphabet"),
+            KEY_Y => Some("power"),
+            _ => None,
+        }
+    }
+
+    /// Modifier tugmasi bo'lsa holatni yangilab `true` qaytaradi.
+    pub fn update(&mut self, code: u16, value: i32) -> bool {
+        let pressed = value != 0;
+        match code {
+            KEY_LEFTSHIFT => self.lshift = pressed,
+            KEY_RIGHTSHIFT => self.rshift = pressed,
+            KEY_LEFTCTRL => self.lctrl = pressed,
+            KEY_RIGHTCTRL => self.rctrl = pressed,
+            KEY_LEFTALT => self.lalt = pressed,
+            KEY_RIGHTALT => self.ralt = pressed,
+            KEY_LEFTMETA => self.lmeta = pressed,
+            KEY_RIGHTMETA => self.rmeta = pressed,
+            KEY_CAPSLOCK => {
+                if value == 1 {
+                    self.caps_lock = !self.caps_lock;
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// Bosilishi yutilgan tugmani qayd etadi, shunda uning autorepeat va qo'yilish hodisalari
+    /// ilovaga yetib bormaydi.
+    pub fn swallow(&mut self, code: u16) {
+        self.swallowed_down.insert(code);
+    }
+
+    /// Qo'yilish (`value == 0`) yoki autorepeat (`value == 2`) hodisasi yutilishi kerakmi.
+    pub fn should_swallow(&mut self, code: u16, value: i32) -> bool {
+        match value {
+            0 => self.swallowed_down.remove(&code),
+            2 => self.swallowed_down.contains(&code),
+            _ => false,
+        }
+    }
+}
+
+/// Virtual klaviaturaga yuboriladigan kiritish qadamlari.
+///
+/// Qaror (`Output`) va past darajadagi `uinput` yozuvi orasidagi testlanadigan chegara.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Injection {
+    /// Bitta Backspace urishi.
+    Delete,
+    /// O'chirishlar va matn orasida qisqa pauza (Electron/GTK tartibni buzmasligi uchun).
+    Pause(Duration),
+    /// ASCII belgi urishi: `(evdev_code, shift_kerakmi)`.
+    Key(u16, bool),
+    /// Non-ASCII Unicode belgi (`Ctrl+Shift+U <hex> Enter`).
+    UnicodeHex(char),
+}
+
+/// `Output` buyruqlarini deterministik `Injection` qadamlariga aylantiradi.
+///
+/// Bir nechta o'chirishdan keyin matn kelganda aynan bir marta 2 ms tanaffus qo'yiladi,
+/// shunda ilova barcha Backspace larni qayta ishlab ulguradi.
+pub fn plan_injection(outputs: &[Output], caps_lock: bool) -> Vec<Injection> {
+    let mut steps = Vec::new();
+    let mut deleted = false;
+    for output in outputs {
+        let text = match output {
+            Output::Insert(text) => text.as_str(),
+            Output::Replace {
+                delete_before,
+                text,
+            } => {
+                for _ in 0..*delete_before {
+                    steps.push(Injection::Delete);
+                    deleted = true;
+                }
+                text.as_str()
+            }
+        };
+        if !text.is_empty() {
+            if deleted {
+                steps.push(Injection::Pause(Duration::from_millis(2)));
+                deleted = false;
+            }
+            for ch in text.chars() {
+                if let Some((code, need_shift)) = char_to_evdev_stroke(ch) {
+                    let effective_shift = need_shift ^ (caps_lock && ch.is_ascii_alphabetic());
+                    steps.push(Injection::Key(code, effective_shift));
+                } else {
+                    steps.push(Injection::UnicodeHex(ch));
+                }
+            }
+        }
+    }
+    steps
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -304,6 +480,8 @@ mod tests {
         assert_eq!(evdev_code_to_char(KEY_O, true, true), Some('o'));
         assert_eq!(evdev_code_to_char(KEY_APOSTROPHE, false, false), Some('\''));
         assert_eq!(evdev_code_to_char(KEY_SPACE, false, false), Some(' '));
+        assert_eq!(evdev_code_to_char(KEY_KPENTER, false, false), Some('\n'));
+        assert_eq!(evdev_code_to_char(KEY_ESC, false, false), None);
     }
 
     #[test]
@@ -313,6 +491,18 @@ mod tests {
         assert_eq!(evdev_code_to_vk(KEY_LEFT), vk::LEFT);
         assert_eq!(evdev_code_to_vk(KEY_X), 0x58);
         assert_eq!(evdev_code_to_vk(KEY_V), 0x56);
+    }
+
+    #[test]
+    fn key_event_vk_prefers_ascii_char_and_blocks_non_ascii() {
+        assert_eq!(key_event_vk(KEY_X, Some('X')), 0x58);
+        assert_eq!(key_event_vk(KEY_B, Some('X')), 0x58);
+        assert_eq!(key_event_vk(KEY_X, Some('Ч')), 0);
+        assert_eq!(key_event_vk(KEY_V, Some('М')), 0);
+        assert_eq!(key_event_vk(KEY_X, Some('ö')), 0);
+        assert_eq!(key_event_vk(KEY_X, Some('\'')), 0);
+        assert_eq!(key_event_vk(KEY_BACKSPACE, None), vk::BACK);
+        assert_eq!(key_event_vk(KEY_LEFT, None), vk::LEFT);
     }
 
     #[test]
@@ -329,5 +519,70 @@ mod tests {
         assert_eq!(char_to_evdev_stroke('\''), Some((KEY_APOSTROPHE, false)));
         assert_eq!(char_to_evdev_stroke('O'), Some((KEY_O, true)));
         assert_eq!(char_to_evdev_stroke('ö'), None);
+    }
+
+    #[test]
+    fn modifiers_shortcut_and_swallow_matrix() {
+        let mut m = Modifiers::default();
+        m.update(KEY_LEFTCTRL, 1);
+        m.update(KEY_LEFTALT, 1);
+        assert_eq!(m.shortcut(KEY_L, 1), Some("alphabet"));
+        assert_eq!(m.shortcut(KEY_Y, 1), Some("power"));
+        // Autorepeat va release shortcutni qayta ishga tushirmaydi.
+        for value in [0, 2] {
+            assert_eq!(m.shortcut(KEY_Y, value), None);
+            assert_eq!(m.shortcut(KEY_L, value), None);
+        }
+        // Shift, RightAlt (AltGr) va Meta bilan shortcut ishlamaydi.
+        for code in [KEY_RIGHTALT, KEY_LEFTSHIFT, KEY_RIGHTSHIFT, KEY_LEFTMETA, KEY_RIGHTMETA] {
+            m.update(code, 1);
+            assert_eq!(m.shortcut(KEY_L, 1), None);
+            assert_eq!(m.shortcut(KEY_Y, 1), None);
+            m.update(code, 0);
+        }
+        // Yutilgan tugmaning repeat va release hodisalari ham yutiladi.
+        m.swallow(KEY_Y);
+        assert!(m.should_swallow(KEY_Y, 2));
+        assert!(m.should_swallow(KEY_Y, 0));
+        assert!(!m.should_swallow(KEY_Y, 0));
+        // CapsLock sinxronlash va almashtirish.
+        assert!(!m.caps_lock());
+        m.set_caps_lock(true);
+        assert!(m.caps_lock());
+        m.update(KEY_CAPSLOCK, 1);
+        assert!(!m.caps_lock());
+        m.update(KEY_CAPSLOCK, 0);
+        assert!(!m.caps_lock());
+    }
+
+    #[test]
+    fn injection_planner_pauses_once_between_deletes_and_text() {
+        let outputs = [
+            Output::Replace {
+                delete_before: 2,
+                text: "öa".into(),
+            },
+            Output::Insert(" ".into()),
+        ];
+        assert_eq!(
+            plan_injection(&outputs, false),
+            vec![
+                Injection::Delete,
+                Injection::Delete,
+                Injection::Pause(Duration::from_millis(2)),
+                Injection::UnicodeHex('ö'),
+                Injection::Key(KEY_A, false),
+                Injection::Key(KEY_SPACE, false),
+            ]
+        );
+        // CapsLock yoqiq bo'lsa kichik ASCII harf uchun Shift bosiladi (teskari).
+        assert_eq!(
+            plan_injection(&[Output::Insert("aA ".into())], true),
+            vec![
+                Injection::Key(KEY_A, true),
+                Injection::Key(KEY_A, false),
+                Injection::Key(KEY_SPACE, false),
+            ]
+        );
     }
 }

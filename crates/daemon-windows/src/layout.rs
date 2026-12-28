@@ -32,7 +32,8 @@ pub fn char_for(vk: u32, scan: u32) -> Option<char> {
         }
 
         let mut buf = [0u16; 8];
-        let n = ToUnicodeEx(vk, scan, &state, &mut buf, 0, Some(hkl));
+        // Ilovadagi dead key holatini o‘zgartirmaymiz.
+        let n = ToUnicodeEx(vk, scan, &state, &mut buf, 4, Some(hkl));
         if n != 1 {
             return None;
         }

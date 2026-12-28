@@ -11,7 +11,7 @@ Bu loyiha 2026-yilgi yangi o'zbek alifbosi uchun konvertatsiya tizimi: foydalanu
 _Avoid_: yangi til (bu o'zbek tilining o'zi, tili emas)
 
 **Konvertatsiya qoidasi**:
-Meksanik, istisnosiz: `o'` → `ö`, `g'` → `ğ`, `sh` → `ş`, `ch` → `ç`. Hiatus holatlari ham shu qoidaga bo'ysunadi (`yo'l` → `yöl`, `bo'ladi` → `böladi`). Qonun konvertatsiya qoidasini o'zi belgilamagan — texnik standart ~2026-12-21 gacha chiqadi (ADR-0003).
+Mexanik qoida: `o'` → `ö`, `g'` → `ğ`. `sh` va `ch` uchun lug‘at va model qarori hisobga olinadi. Hiatus holatlari ham shu qoidaga bo'ysunadi (`yo'l` → `yöl`, `bo'ladi` → `böladi`). Qonun konvertatsiya qoidasini o'zi belgilamagan — texnik standart ~2026-12-21 gacha chiqadi (ADR-0003).
 
 **Eski yozuv**:
 Foydalanuvchi klaviaturada yozayotgan kiritish shakli: o', g', sh, ch.
@@ -40,3 +40,7 @@ _Avoid_: remap, hotstring
 
 **Lug'at**:
 So'zlarni tanib, tutuq belgisini tiklash va chastota bo'yicha farqlash uchun ishlatiladigan so'z ro'yxati (`lexicon.bin` / `lexicon.txt`). Chet el so'zlari (`shell`, `search`), URL va kod identifikatorlari alohida himoya ro'yxati orqali tegilmay qoladi (ADR-0002 tuzatishi, T14).
+
+**Windows Desktop Preview** — joriy klaviatura tartibida ishlaydigan, til profilini talab qilmaydigan daemon. Tray yuzchasi konvertatsiyaning yoqilgan yoki öçirilgan holatini bildiradi. Modelni öçiriş mexanik qoidalarni öçirmaydi.
+
+**Alifboni almaştiriş** — Windows Desktop’da `Ctrl+Alt+L`, macOS’da `Ctrl+Option+L` yangi alifbo va eski yozuvni almaştiradi. Klaviaturani yoqiş yoki öçiriş uchun Windows/Linux’da `Ctrl+Alt+Y`, macOS’da `Ctrl+Option+Y` işlatiladi. Bu ikki tanlov alohida saqlanadi.

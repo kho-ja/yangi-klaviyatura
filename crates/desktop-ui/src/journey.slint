@@ -1,0 +1,125 @@
+export component Journey inherits Rectangle {
+    in property<bool> unavailable;
+    in property<bool> macos;
+    in property<bool> linux;
+    in property<string> shortcut;
+    in property<image> waves;
+    in property<int> page;
+    in property<int> tick;
+    in property<bool> old;
+    in property<[bool]> flags;
+    in property<string> hint;
+    in property<string> clock-text;
+    in property<string> date-text;
+    property<length> cx: self.width / 2;
+    property<length> cy: self.height / 2;
+    property<color> mint: #aaf6d8;
+    property<float> t: min(1, tick / 640);
+    background: @linear-gradient(160deg, #071820, #12333b, #10464a);
+    clip:true;
+    for i in 48 : Rectangle {
+        width:mod(i,5)==0 ? 2px : 1px; height:self.width;
+        x:mod(i*73,99)*parent.width/100; y:mod(i*47,86)*parent.height/100;
+        background:#ffeac976;
+    }
+    Image { x:0px;y:root.height - 240px;width:root.width;height:240px;source:root.waves;image-fit:fill;opacity:root.page==0 ? 1 : 0.48;}
+    Text {x:68px;y:29px;text:"Yangi Klaviyatura";color:#fff6df;font-weight:600;font-size:14px;}
+    for label[i] in ["","♪"]:Rectangle{
+        x:parent.width - 120px + i*46px;y:18px;width:36px;height:36px;border-radius:18px;
+        border-color:#ffffff44;border-width:1px;background:#ffffff0d;
+        if i==0: Path {x:9px;y:9px;width:18px;height:18px;stroke:root.mint;stroke-width:1.6px;commands:"M10 1 Q10 10 19 10 Q10 10 10 19 Q10 10 1 10 Q10 10 10 1 Z";}
+        Text{text:label;color:root.flags[i+1] ? root.mint : #8ea19f;font-size:21px;horizontal-alignment:center;vertical-alignment:center;}
+        if !root.flags[i+1]:Text{text:"╱";color:white;horizontal-alignment:center;vertical-alignment:center;}
+    }
+    Text {x:0px;y:root.cy - 130px;width:parent.width;horizontal-alignment:center;
+        text:["B I R I N Ç I   S Ö Z","A L I F B O","S I N O V","S O Z L A M A L A R",""][root.page];font-size:12px;font-weight:600;color:root.mint;}
+    if page==0 : Rectangle {
+        x:root.cx - 177px;y:root.cy - 108px;width:290px;height:145px;clip:true;
+        Text{x:0px;y:0px;font-family:"Georgia";font-size:103px;color:#fff6df;
+            text:["","S","Sa","Sal","Salo","Salom"][min(5,floor(root.tick/105))];}
+    }
+    if page==1:Rectangle{
+        x:0;y:root.cy - 109px;width:parent.width;height:103px;
+        Text{font-family:"Georgia";font-size:73px;color:#fff6df;horizontal-alignment:center;vertical-alignment:center;text:root.old ? "O‘zbekiston" : "Özbekiston";}
+    }
+    if page==1:Rectangle{
+        x:root.cx - 155px;y:root.cy + 14px;width:310px;height:52px;border-radius:26px;background:#071a21;border-width:1px;border-color:#ffffff38;
+        for title[i] in ["Yangi alifbo","Eski yozuv"]:Rectangle {
+            property<bool> on:root.old==(i==1);
+            x:5px + i*150px;y:5px;width:150px;height:42px;border-radius:21px;background:on ? root.mint : transparent;
+            Text{text:title;font-size:14px;color:parent.on ? #12372e : white;horizontal-alignment:center;vertical-alignment:center;}
+        }
+    }
+    if page>=2:Text{
+        x:0;y:root.cy - (root.page==4 ? 54px : 105px);width:parent.width;horizontal-alignment:center;
+        text:root.page==2 ? "Endi siz yozing." : root.page==3 ? "Özingizga moslang." : "Men şu yerdaman.";
+        font-size:41px;font-family:"Georgia";color:#fff6df;
+    }
+    if page==2:Rectangle{x:root.cx - 237px;y:root.cy + 2px;width:474px;height:53px;border-color:#54837c;border-width:1px;border-radius:12px;background:#091a22;}
+    if page==2:Text{x:0;y:root.cy - 43px;width:parent.width;text:root.flags[0] ? "«O'zbekiston» deb yozing va böş joy qoldiring." : "Klaviatura öçirilgan. " + root.shortcut + " bilan yoqing.";color:white;horizontal-alignment:center;font-size:15px;}
+    if page==3:Rectangle{
+        x:root.cx - 190px;y:root.cy - 44px;width:380px;height:144px;
+        for title[i] in (root.linux ? ["Söz takliflari","Ekran indikatori","Linux bilan işga tuşiriş"] : root.macos ? ["Söz takliflari","Ekran indikatori","macOS bilan işga tuşiriş"] : ["Söz takliflari","Ekran indikatori","Windows bilan işga tuşiriş"]):Rectangle{
+            y:i*48px;width:parent.width;height:48px;
+            Text{x:0;text:title;color:#fff6df;font-size:15px;vertical-alignment:center;}
+            Rectangle{x:parent.width - 41px;y:12px;width:41px;height:23px;border-radius:12px;background:root.flags[i+3] ? root.mint : #587073;
+                Rectangle{x:root.flags[i+3] ? 21px : 3px;y:3px;width:17px;height:17px;border-radius:9px;background:root.flags[i+3] ? #12483f : white;}}
+            Rectangle{y:47px;width:parent.width;height:1px;background:#ffffff29;}
+        }
+    }
+    if page==4 && (macos || linux): Rectangle {
+        x:root.cx - 160px;y:root.cy + 46px;width:320px;height:56px;
+        background:#ffffff16;border-radius:15px;border-width:1px;border-color:#ffffff30;
+        Text{x:92px;width:210px;height:parent.height;text:root.unavailable ? "Accessibility ruxsati kerak" : root.shortcut + "    ·    " + (root.flags[0] ? "Yoqilgan" : "Öçirilgan");vertical-alignment:center;color:white;font-size:14px;}
+    }
+    if page==4 && !macos && !linux: Rectangle {
+        x:root.cx - 160px; y:root.cy + 46px; width:320px; height:56px;
+        background:@linear-gradient(100deg,#243039,#20252b,#222831);
+        border-radius:7px; border-width:1px; border-color:#ffffff24;
+        Rectangle { x:6px; y:0px; width:308px; height:1px; background:#ffffff25; }
+        Path { width:12px; height:6px; x:19px; y:25px; stroke:white; stroke-width:1.5px; commands:"M 0 6 L 6 0 L 12 6"; }
+        Rectangle { x:43px; y:9px; width:34px; height:38px; border-radius:5px;
+            background:#ffffff16; opacity:root.f; }
+        Text { x:89px; width:38px; height:parent.height; horizontal-alignment:center;
+            vertical-alignment:center; font-size:12px; color:white; text:"ENG"; }
+        Path { width:16px; height:11px; x:139px; y:22px; stroke:white; stroke-width:1.6px;
+            commands:"M 0 3 Q 8 -3 16 3 M 2.5 6 Q 8 1.5 13.5 6 M 5 9 Q 8 6 11 9 M 7 11 L 9 11"; }
+        Path { width:8px; height:14px; x:164px; y:21px; fill:white;
+            commands:"M 0 5 L 3 5 L 8 1 V 15 L 3 11 H 0 Z"; }
+        Path { width:6px; height:14px; x:174px; y:21px; stroke:white; stroke-width:1.4px;
+            commands:"M 0 4 Q 3 8 0 12 M 3 1 Q 9 8 3 15"; }
+        Rectangle { x:190px; y:23px; width:17px; height:10px; border-radius:2px;
+            border-color:white; border-width:1px;
+            Rectangle { x:2px; y:2px; width:10px; height:6px; background:white; border-radius:1px; }
+        }
+        Rectangle { x:208px; y:26px; width:2px; height:4px; background:white; }
+        for line[i] in [root.clock-text,root.date-text]: Text {
+            x:217px; y:11px + i*17px; width:81px; height:17px; color:white;
+            font-size:12px; horizontal-alignment:right; vertical-alignment:center; text:line;
+        }
+        Rectangle { x:311px; y:9px; height:38px; width:1px; background:#ffffff45; }
+    }
+    Text{x:0;y:root.cy + [48px,88px,80px,117px,119px][root.page];width:parent.width;horizontal-alignment:center;font-size:15px;color:#d3e9e3;text:root.hint;}
+    property<float> flight:page==4 ? clamp((tick - 1150)/700,0,1) : 0;
+    property<float> f:flight*flight*(3 - 2*flight);
+    property<float> leave:page==1 ? (1 - t)*(1 - t) : 0;
+    face:= Rectangle{
+        property<float> big: root.page==0 ? 1 : root.page==4 ? 1 - root.f : root.leave;
+        width:23px + big*42px - root.f*3px;height:self.width;
+        x:root.page==0 ? root.cx + 117px : root.page==4 ? root.cx - 33px - root.f*77px : 34px + root.leave*(root.cx + 83px);
+        y:root.page==0 ? root.cy - 69px : root.page==4 ? root.cy - 135px + root.f*199px - 170px*root.f*(1 - root.f) : 24px + root.leave*(root.cy - 93px);
+        for i in 2:Rectangle{
+            x:parent.width*(i==0 ? 0.18 : 0.65);y:parent.height*0.14 - (root.page==0 ? max(0,1 - (root.tick - 490 - i*110)/240)*360px : 0px);
+            width:parent.width*0.17;height:root.old && i==0 ? self.width*1.6 : self.width;border-radius:self.width/2;background:root.mint;
+        }
+        if root.page!=0 || root.tick>=850:Path{
+            x:0;y:0;stroke:root.mint;stroke-width:parent.width*0.1;
+            MoveTo{x:face.width/1px*0.15;y:face.width/1px*0.54;}
+            QuadraticTo{control-x:face.width/1px*0.5;control-y:face.width/1px*1.07;x:face.width/1px*0.85;y:face.width/1px*0.54;}
+        }
+    }
+    Text{x:34px;y:root.height - 63px;text:root.page==0 ? "↻   Takrorlaş" : "←   Orqaga";color:#e1eeea;font-size:14px;}
+    Text{x:root.cx - 36px;y:root.height - 63px;text:"0"+(root.page+1)+"   /   05";font-size:13px;color:#cde8df;}
+    Rectangle{x:root.width - 198px;y:root.height - 82px;width:164px;height:52px;background:root.mint;border-radius:26px;
+        Text{text:["Boşlaş   →","Davom etiş   →","Davom etiş   →","Yakunlaş   ✓","Tayyor   ✓"][root.page];color:#103c34;font-size:15px;font-weight:600;horizontal-alignment:center;vertical-alignment:center;}}
+}

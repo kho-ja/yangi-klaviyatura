@@ -9,3 +9,6 @@ description = "macOS daemon: CGEventTap orqali yangi o'zbek alifbosiga konvertat
 yangi-klaviyatura-core = { path = "../core" }
 yangi-klaviyatura-daemon-common = { path = "../daemon-common" }
 yangi-klaviyatura-engine = { path = "../engine" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+yk-desktop-ui = { path = "../desktop-ui" }

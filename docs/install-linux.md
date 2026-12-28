@@ -2,33 +2,80 @@
 
 Linux daemon to'g'ridan-to'g'ri kernel `evdev` + `uinput` darajasida ishlaydi — shuning uchun **Wayland** (GNOME, KDE, Sway, Hyprland) va **X11** da bir xil ishlaydi.
 
-## O'rnatish
+## Tezkor o'rnatish
+
+### 1. Bir qatorli o'rnatuvchi (`get.sh`)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/kho-ja/yangi-klaviyatura/main/scripts/get.sh | bash
+```
+
+Debian/Ubuntu tizimlarida avtomatik `.deb` paketini, boshqa x86_64 distributivlarda esa `.tar.gz` arxivini yuklab o'rnatadi.
+
+### 2. `.deb` paketi orqali (Debian / Ubuntu)
+
+```bash
+sudo apt install ./yangi-klaviyatura_<versiya>_amd64.deb
+```
+
+`.deb` paketi `/usr/bin/yangi-klaviyatura-linux`, `/usr/share/yangi-klaviyatura/data/` (`model.ykmm`, `suggestions.bin`, `lexicon.bin`), `/usr/share/yangi-klaviyatura/assets/` (tray ikonkalari va `intro.wav`/`tap.wav`), `/usr/share/applications/yangi-klaviyatura.desktop`, `udev` qoidasi va `systemd --user` xizmatini o'rnatadi.
+
+### 3. Manba koddan o'rnatish
 
 ```bash
 bash scripts/install-linux.sh
 ```
 
 Skript:
-1. `yangi-klaviyatura-linux` ni release rejimda yig'adi va `~/.local/bin/` ga nusxalaydi;
-2. `data/` (model va lug'at) bo'lsa, `~/.local/share/yangi-klaviyatura/data/` ga nusxalaydi;
-3. `/etc/udev/rules.d/99-yangi-klaviyatura.rules` qoidasini o'rnatadi va joriy foydalanuvchini `input` guruhiga qo'shadi (bir martalik `sudo`);
-4. `systemd --user` xizmatini (`yangi-klaviyatura.service`) yoqadi.
+1. `yangi-klaviyatura-linux` ni release rejimda yig'adi va `~/.local/bin/` ga atomik tarzda o'rnatadi;
+2. `YANGI_KLAVIYATURA_DATA` (yoki `target/release/data/`) dan model va lug'atni olib, kerak bo'lsa `model.ykmm` va `suggestions.bin` fayllarini yig'ib `~/.local/share/yangi-klaviyatura/data/` ga joylashtiradi;
+3. Tray ikonkalari va tovush fayllarini (`intro.wav`, `tap.wav`) `~/.local/share/yangi-klaviyatura/assets/` ga, ishga tushirish yorlig'ini `~/.local/share/applications/yangi-klaviyatura.desktop` ga o'rnatadi;
+4. `--selftest` orqali model va konvertatsiyani tekshiradi;
+5. `/etc/udev/rules.d/99-yangi-klaviyatura.rules` qoidasini o'rnatadi, foydalanuvchini `input` guruhiga qo'shadi (bir martalik `sudo`) va `systemd --user` xizmatini (`yangi-klaviyatura.service`) yoqadi.
 
 > **Eslatma:** Agar foydalanuvchi `input` guruhiga yangi qo'shilgan bo'lsa, guruh kuchga kirishi uchun bir marta tizimdan chiqib qayta kiring (log out / log in).
 
-## Foydalanish
+## Talablar (Prerequisites)
 
-- **Yoqib-o'chirish:** `Ctrl + Alt + Y`
-- **Darhol qoidalar:** `o'` → `ö`, `g'` → `ğ`
-- **So'z chegarasida (probel):** `ozbekcha ` → `özbekça `, `o'clock ` → `o'clock `
-- **Ortga qaytarish (Undo):** probeldan keyin `Backspace`
+- **GTK3 va AT-SPI** (tray kartasi, sozlamalar, tanishtiruv, takliflar oynasi va parol maydoni himoyasi uchun):
+  - Debian / Ubuntu: `sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-3.0 gir1.2-atspi-2.0 at-spi2-core`
+  - Fedora: `sudo dnf install python3-gobject gtk3 at-spi2-core`
+  - Arch: `sudo pacman -S python-gobject gtk3 at-spi2-core`
+- **Ovoz (ixtiyoriy, tanishtiruv va tugma tovushlari uchun):** `pipewire-bin` (`pw-play`), `pulseaudio-utils` (`paplay`) yoki `alsa-utils` (`aplay`).
+- **GNOME foydalanuvchilari uchun eslatma:** GNOME Shell standart holatda tizim tray ikonkasini ko'rsatmaydi. Tray ikonkasini ko'rish uchun **AppIndicator and KStatusNotifierItem Support** kengaytmasini yoqing (`sudo apt install gnome-shell-extension-appindicator`).
+
+## Tugmalar va imkoniyatlar
+
+- **Yoqish / o'chirish:** `Ctrl + Alt + Y`
+- **Yangi alifbo / eski yozuvni almashtirish:** `Ctrl + Alt + L`
+- **Avtomatik konvertatsiya:** `o'` → `ö`, `g'` → `ğ`, `sh` → `ş`, `ch` → `ç` (tutuq belgisiz yozuvda ham model va lug'at yordamida darhol to'g'rilanadi)
+- **So'z takliflari:** `↑` / `↓` (tanlash), `Tab` (1-taklifni qabul qilish), `Enter` (tanlangan taklifni qabul qilish), `Esc` (yopish), sichqoncha bilan bosib tanlash. Kursor koordinatasi mavjud bo'lmagan ilovalarda pastki-markaziy gorizontal qator (`strip`) ko'rsatiladi.
+- **Ortga qaytarish (Undo):** `Backspace`
+- **Tray kartasi (popover):** Tray ikonkasini bosganda ochiladigan 6 holatli ikonka va menyu kartasi (`Klaviatura`, `Söz takliflari`, `Sozlamalar`, `Çiqiş`).
+- **5 bo'limli Sozlamalar oynasi:** `Umumiy`, `Yoziş`, `Ilovalar` (ilova bo'yicha istisnolar), `Maxfiylik`, `Haqida` (`Taniştiruvni qayta oçiş ›`).
+- **Tanishtiruv (Welcome):** Birinchi ishga tushganda avtomatik ochiladi, `Haqida` bo'limidan istalgan payt qayta ochish mumkin.
+- **Ekran indikatori (Mode OSD):** Rejim o'zgarganda 800 ms davomida ko'rinadigan yumaloq holat belgisi.
 - **Sozlamalar fayli:** `~/.config/yangi-klaviyatura/settings.txt`
+- **Ma'lumot fayllari:** `model.ykmm` (mmap model) va `suggestions.bin` (tezkor takliflar indeksi) `~/.local/share/yangi-klaviyatura/data/` (yoki `/usr/share/yangi-klaviyatura/data/`) ichida saqlanadi.
 - **Xizmat holati:** `systemctl --user status yangi-klaviyatura.service`
 
-## Terminalda sinash (udev'siz)
+## Sinash va tekshirish (macOS va Linux)
+
+Barcha testlarni bitta buyruq bilan ishga tushirish:
 
 ```bash
-cargo run --release -p yangi-klaviyatura-linux -- --selftest "men ozbekistonda yashayman"
+./scripts/test-linux.sh
+```
+
+Foydali bayroqlar:
+- `./scripts/test-linux.sh --snapshots-only` — barcha Linux UI oynalarining (tray, 5 ta sozlama bo'limi, 5 ta tanishtiruv sahifasi, vertikal va gorizontal takliflar) PNG tasvirlarini `target/linux-ui-snapshots/` papkasiga tez yaratadi va tekshiradi.
+- `./scripts/test-linux.sh --docker` — Ubuntu/Rust Docker konteynerida `target_os = "linux"` (`evdev`/`uinput`/`panel.rs`) kompilyatsiyasi, to'liq `cargo test` va `xvfb-run` ostida haqiqiy GTK3 `panel.py` smoke-testini bajaradi.
+
+Alohida CLI tekshiruvlari (`udev` talab qilmaydi):
+
+```bash
+cargo run --release -p yangi-klaviyatura-linux -- --selftest "G'isht o'zbekcha "
+cargo run -p yangi-klaviyatura-linux -- --simulate "g ' i s h t Space"
 ```
 
 ## O'chirish
