@@ -41,6 +41,15 @@ extern bool yk_target_eligible(
     const char *role,
     const char *subrole
 );
+extern bool yk_ax_caret_valid(YKScreenRect rect);
+extern bool yk_ax_caret_from_glyph(YKScreenRect glyph, YKScreenRect *out);
+extern bool yk_ax_element_box_anchor(
+    double pos_x,
+    double pos_y,
+    double width,
+    double height,
+    YKScreenRect *out
+);
 extern YKScreenRect yk_ax_caret_to_appkit(
     double ax_x,
     double ax_y,
@@ -496,6 +505,156 @@ uint64_t yk_scope(void) {
 }
 @end
 
+static BOOL copyAXRectForParam(
+    AXUIElementRef element,
+    CFStringRef attr,
+    CFTypeRef param,
+    CGRect *outRect
+) {
+    CFTypeRef bounds = NULL;
+    if (AXUIElementCopyParameterizedAttributeValue(element, attr, param, &bounds) != kAXErrorSuccess || !bounds) {
+        return NO;
+    }
+    BOOL ok = (CFGetTypeID(bounds) == AXValueGetTypeID() &&
+               AXValueGetValue((AXValueRef)bounds, kAXValueTypeCGRect, outRect));
+    CFRelease(bounds);
+    return ok;
+}
+
+// Queries the AX caret rectangle in top-left screen coordinates using layered fallbacks
+// so Electron/Chromium/WebKit editors (where 0-length caret bounds collapse to height 0)
+// still anchor the popup next to the cursor or compact text input.
+static BOOL queryAXCaretRect(AXUIElementRef element, CGRect *outRect) {
+    if (!element || !outRect) return NO;
+
+    // Layer 1 & Layer 2: kAXSelectedTextRangeAttribute -> AXBoundsForRange.
+    CFTypeRef rangeVal = NULL;
+    if (AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute, &rangeVal) == kAXErrorSuccess && rangeVal) {
+        CGRect rect = CGRectZero;
+        if (copyAXRectForParam(element, kAXBoundsForRangeParameterizedAttribute, rangeVal, &rect)) {
+            YKScreenRect sr = { rect.origin.x, rect.origin.y, rect.size.width, rect.size.height };
+            if (yk_ax_caret_valid(sr)) {
+                CFRelease(rangeVal);
+                *outRect = rect;
+                return YES;
+            }
+        }
+
+        // Layer 2 (Electron/Chromium adjacent glyph): measure preceding character and anchor at right edge.
+        if (CFGetTypeID(rangeVal) == AXValueGetTypeID()) {
+            CFRange cfRange = {0, 0};
+            if (AXValueGetValue((AXValueRef)rangeVal, kAXValueTypeCFRange, &cfRange) && cfRange.location > 0) {
+                CFRange prevRange = CFRangeMake(cfRange.location - 1, 1);
+                AXValueRef prevRangeVal = AXValueCreate(kAXValueTypeCFRange, &prevRange);
+                if (prevRangeVal) {
+                    CGRect glyphRect = CGRectZero;
+                    if (copyAXRectForParam(element, kAXBoundsForRangeParameterizedAttribute, prevRangeVal, &glyphRect)) {
+                        YKScreenRect glyph = {
+                            glyphRect.origin.x, glyphRect.origin.y,
+                            glyphRect.size.width, glyphRect.size.height
+                        };
+                        YKScreenRect anchored = {0, 0, 0, 0};
+                        if (yk_ax_caret_from_glyph(glyph, &anchored)) {
+                            CFRelease(prevRangeVal);
+                            CFRelease(rangeVal);
+                            *outRect = CGRectMake(anchored.x, anchored.y, anchored.width, anchored.height);
+                            return YES;
+                        }
+                    }
+                    CFRelease(prevRangeVal);
+                }
+            }
+        }
+        CFRelease(rangeVal);
+    }
+
+    // Layer 3 (TextMarkerRange for WebKit/Chromium contenteditable):
+    // AXSelectedTextMarkerRange -> AXBoundsForTextMarkerRange, expanding collapsed markers by one glyph.
+    CFTypeRef markerRange = NULL;
+    if (AXUIElementCopyAttributeValue(element, CFSTR("AXSelectedTextMarkerRange"), &markerRange) == kAXErrorSuccess && markerRange) {
+        CGRect rect = CGRectZero;
+        if (copyAXRectForParam(element, CFSTR("AXBoundsForTextMarkerRange"), markerRange, &rect)) {
+            YKScreenRect sr = { rect.origin.x, rect.origin.y, rect.size.width, rect.size.height };
+            if (yk_ax_caret_valid(sr)) {
+                CFRelease(markerRange);
+                *outRect = rect;
+                return YES;
+            }
+        }
+
+        CFTypeRef startMarker = NULL;
+        if (AXUIElementCopyParameterizedAttributeValue(
+                element,
+                CFSTR("AXStartTextMarkerForTextMarkerRange"),
+                markerRange,
+                &startMarker) == kAXErrorSuccess && startMarker) {
+            CFTypeRef prevMarker = NULL;
+            if (AXUIElementCopyParameterizedAttributeValue(
+                    element,
+                    CFSTR("AXPreviousTextMarkerForTextMarker"),
+                    startMarker,
+                    &prevMarker) == kAXErrorSuccess && prevMarker) {
+                const void *pair[2] = { prevMarker, startMarker };
+                CFArrayRef markers = CFArrayCreate(kCFAllocatorDefault, pair, 2, &kCFTypeArrayCallBacks);
+                if (markers) {
+                    CFTypeRef expandedRange = NULL;
+                    if (AXUIElementCopyParameterizedAttributeValue(
+                            element,
+                            CFSTR("AXTextMarkerRangeForUnorderedTextMarkers"),
+                            markers,
+                            &expandedRange) == kAXErrorSuccess && expandedRange) {
+                        CGRect glyphRect = CGRectZero;
+                        if (copyAXRectForParam(element, CFSTR("AXBoundsForTextMarkerRange"), expandedRange, &glyphRect)) {
+                            YKScreenRect glyph = {
+                                glyphRect.origin.x, glyphRect.origin.y,
+                                glyphRect.size.width, glyphRect.size.height
+                            };
+                            YKScreenRect anchored = {0, 0, 0, 0};
+                            if (yk_ax_caret_from_glyph(glyph, &anchored)) {
+                                CFRelease(expandedRange);
+                                CFRelease(markers);
+                                CFRelease(prevMarker);
+                                CFRelease(startMarker);
+                                CFRelease(markerRange);
+                                *outRect = CGRectMake(anchored.x, anchored.y, anchored.width, anchored.height);
+                                return YES;
+                            }
+                        }
+                        CFRelease(expandedRange);
+                    }
+                    CFRelease(markers);
+                }
+                CFRelease(prevMarker);
+            }
+            CFRelease(startMarker);
+        }
+        CFRelease(markerRange);
+    }
+
+    // Layer 4 (Element frame fallback for small text inputs / chat boxes).
+    CFTypeRef posVal = NULL;
+    CFTypeRef sizeVal = NULL;
+    AXError posErr = AXUIElementCopyAttributeValue(element, kAXPositionAttribute, &posVal);
+    AXError sizeErr = AXUIElementCopyAttributeValue(element, kAXSizeAttribute, &sizeVal);
+    BOOL hasBox = NO;
+    if (posErr == kAXErrorSuccess && posVal && sizeErr == kAXErrorSuccess && sizeVal &&
+        CFGetTypeID(posVal) == AXValueGetTypeID() && CFGetTypeID(sizeVal) == AXValueGetTypeID()) {
+        CGPoint pos = CGPointZero;
+        CGSize size = CGSizeZero;
+        if (AXValueGetValue((AXValueRef)posVal, kAXValueTypeCGPoint, &pos) &&
+            AXValueGetValue((AXValueRef)sizeVal, kAXValueTypeCGSize, &size)) {
+            YKScreenRect anchored = {0, 0, 0, 0};
+            if (yk_ax_element_box_anchor(pos.x, pos.y, size.width, size.height, &anchored)) {
+                *outRect = CGRectMake(anchored.x, anchored.y, anchored.width, anchored.height);
+                hasBox = YES;
+            }
+        }
+    }
+    if (posVal) CFRelease(posVal);
+    if (sizeVal) CFRelease(sizeVal);
+    return hasBox;
+}
+
 static void showPopup(NSArray<NSString *> *words, int32_t selected) {
     NSUInteger count = MIN(words.count, (NSUInteger)5);
     if (count == 0) {
@@ -518,8 +677,7 @@ static void showPopup(NSArray<NSString *> *words, int32_t selected) {
 
     BOOL hasCaret = NO;
     YKScreenRect caretRect = {0, 0, 0, 0};
-    CFTypeRef range = NULL, bounds = NULL;
-    CGRect axCaret;
+    CGRect axCaret = CGRectZero;
     if (welcome.keyWindow && trial.currentEditor) {
         NSTextView *editor = (NSTextView *)trial.currentEditor;
         NSRect r = [editor firstRectForCharacterRange:editor.selectedRange actualRange:NULL];
@@ -527,18 +685,12 @@ static void showPopup(NSArray<NSString *> *words, int32_t selected) {
             caretRect = (YKScreenRect){ r.origin.x, r.origin.y, r.size.width, r.size.height };
             hasCaret = YES;
         }
-    } else if (previous &&
-        AXUIElementCopyAttributeValue(previous, kAXSelectedTextRangeAttribute, &range) == kAXErrorSuccess && range &&
-        AXUIElementCopyParameterizedAttributeValue(previous, kAXBoundsForRangeParameterizedAttribute, range, &bounds) == kAXErrorSuccess &&
-        bounds && CFGetTypeID(bounds) == AXValueGetTypeID() &&
-        AXValueGetValue((AXValueRef)bounds, kAXValueTypeCGRect, &axCaret) && axCaret.size.height > 0) {
+    } else if (previous && queryAXCaretRect(previous, &axCaret)) {
         double primaryMaxY = allScreens.firstObject ? NSMaxY(allScreens.firstObject.frame) : NSMaxY(activeVF);
         caretRect = yk_ax_caret_to_appkit(
             axCaret.origin.x, axCaret.origin.y, axCaret.size.width, axCaret.size.height, primaryMaxY);
         hasCaret = YES;
     }
-    if (range) CFRelease(range);
-    if (bounds) CFRelease(bounds);
 
     YKPoint point = yk_place_popup(
         hasCaret ? &caretRect : NULL,

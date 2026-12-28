@@ -27,6 +27,64 @@ pub struct Point {
     pub y: f64,
 }
 
+/// AX kursor to‘rtburchagi yaroqli deb qabul qilinadigan minimal balandlik (nuqta).
+pub const MIN_CARET_HEIGHT: f64 = 4.0;
+
+/// Matn maydoni ramkasidan zaxira langar olish uchun maksimal balandlik (nuqta).
+pub const MAX_ELEMENT_FALLBACK_HEIGHT: f64 = 300.0;
+
+/// Zaxira matn maydoni langarining chapdan surilishi (nuqta).
+const ELEMENT_FALLBACK_X_OFFSET: f64 = 12.0;
+
+/// Zaxira matn maydoni langarining maksimal balandligi (nuqta).
+const ELEMENT_FALLBACK_ANCHOR_MAX_HEIGHT: f64 = 32.0;
+
+/// AX kursor to‘rtburchagi chekli koordinatalarga va yetarli balandlikka ega ekanini tekshiradi.
+pub fn is_valid_ax_caret(rect: ScreenRect) -> bool {
+    rect.x.is_finite()
+        && rect.y.is_finite()
+        && rect.width.is_finite()
+        && rect.height.is_finite()
+        && rect.height >= MIN_CARET_HEIGHT
+}
+
+/// Oldingi belgi chegarasining o‘ng chetidan 1 nuqta kenglikdagi kursor to‘rtburchagini yasaydi.
+pub fn ax_caret_at_glyph_right_edge(glyph: ScreenRect) -> Option<ScreenRect> {
+    if !is_valid_ax_caret(glyph) || glyph.width < 0.0 {
+        return None;
+    }
+    let right_x = glyph.x + glyph.width;
+    if !right_x.is_finite() {
+        return None;
+    }
+    Some(ScreenRect {
+        x: right_x,
+        y: glyph.y,
+        width: 1.0,
+        height: glyph.height,
+    })
+}
+
+/// Kichik matn maydoni (`AXPosition` + `AXSize`) ramkasidan zaxira kursor langarini hisoblaydi.
+pub fn ax_element_box_anchor(pos: Point, width: f64, height: f64) -> Option<ScreenRect> {
+    if !pos.x.is_finite()
+        || !pos.y.is_finite()
+        || !width.is_finite()
+        || !height.is_finite()
+        || width <= 0.0
+        || height <= 0.0
+        || height > MAX_ELEMENT_FALLBACK_HEIGHT
+    {
+        return None;
+    }
+    Some(ScreenRect {
+        x: pos.x + ELEMENT_FALLBACK_X_OFFSET,
+        y: pos.y,
+        width: 1.0,
+        height: height.min(ELEMENT_FALLBACK_ANCHOR_MAX_HEIGHT),
+    })
+}
+
 /// AX (yuqori-chap boshlanish) kursor to‘rtburchagini AppKit (pastki-chap boshlanish) tizimiga o‘giradi.
 pub fn ax_caret_to_appkit(
     ax_x: f64,
@@ -105,6 +163,57 @@ pub fn place_popup(
     let x = active_screen.x + (active_screen.width - popup_w) / 2.0;
     let y = active_screen.y + FALLBACK_BOTTOM_MARGIN;
     clamp_to_screen(x, y, active_screen, popup_w, popup_h)
+}
+
+/// Objective-C qatlamidan AX kursor to‘rtburchagi yaroqliligini tekshiradi.
+#[cfg(target_os = "macos")]
+#[no_mangle]
+pub extern "C" fn yk_ax_caret_valid(rect: ScreenRect) -> bool {
+    is_valid_ax_caret(rect)
+}
+
+/// Objective-C qatlamidan oldingi belgi chegarasining o‘ng chetidan kursor to‘rtburchagini yasaydi.
+///
+/// # Safety
+/// `out` null bo‘lmasa, yaroqli `ScreenRect` ga ishora qilishi shart.
+#[cfg(target_os = "macos")]
+#[no_mangle]
+pub unsafe extern "C" fn yk_ax_caret_from_glyph(glyph: ScreenRect, out: *mut ScreenRect) -> bool {
+    if out.is_null() {
+        return false;
+    }
+    if let Some(rect) = ax_caret_at_glyph_right_edge(glyph) {
+        // SAFETY: Chaqiruvchi `out` null emas va yaroqli `ScreenRect` ga ishora qilishini kafolatlaydi.
+        unsafe { *out = rect };
+        true
+    } else {
+        false
+    }
+}
+
+/// Objective-C qatlamidan kichik matn maydoni ramkasidan zaxira kursor langarini hisoblaydi.
+///
+/// # Safety
+/// `out` null bo‘lmasa, yaroqli `ScreenRect` ga ishora qilishi shart.
+#[cfg(target_os = "macos")]
+#[no_mangle]
+pub unsafe extern "C" fn yk_ax_element_box_anchor(
+    pos_x: f64,
+    pos_y: f64,
+    width: f64,
+    height: f64,
+    out: *mut ScreenRect,
+) -> bool {
+    if out.is_null() {
+        return false;
+    }
+    if let Some(rect) = ax_element_box_anchor(Point { x: pos_x, y: pos_y }, width, height) {
+        // SAFETY: Chaqiruvchi `out` null emas va yaroqli `ScreenRect` ga ishora qilishini kafolatlaydi.
+        unsafe { *out = rect };
+        true
+    } else {
+        false
+    }
 }
 
 /// Objective-C qatlamidan AX kursor koordinatasini AppKit tizimiga o‘giradi.
@@ -353,6 +462,156 @@ mod tests {
             Point {
                 x: PRIMARY.x + (PRIMARY.width - 282.0) / 2.0,
                 y: PRIMARY.y + 48.0,
+            }
+        );
+    }
+
+    #[test]
+    fn ax_caret_validation_rejects_collapsed_and_non_finite_rects() {
+        assert!(is_valid_ax_caret(ScreenRect {
+            x: 10.0,
+            y: 20.0,
+            width: 0.0,
+            height: 4.0,
+        }));
+        assert!(!is_valid_ax_caret(ScreenRect {
+            x: 0.0,
+            y: 956.0,
+            width: 0.0,
+            height: 0.0,
+        }));
+        assert!(!is_valid_ax_caret(ScreenRect {
+            x: 10.0,
+            y: 20.0,
+            width: 1.0,
+            height: 3.9,
+        }));
+        assert!(!is_valid_ax_caret(ScreenRect {
+            x: f64::NAN,
+            y: 20.0,
+            width: 1.0,
+            height: 16.0,
+        }));
+    }
+
+    #[test]
+    fn glyph_right_edge_places_caret_after_preceding_character() {
+        let glyph = ScreenRect {
+            x: 120.0,
+            y: 340.0,
+            width: 8.5,
+            height: 18.0,
+        };
+        assert_eq!(
+            ax_caret_at_glyph_right_edge(glyph),
+            Some(ScreenRect {
+                x: 128.5,
+                y: 340.0,
+                width: 1.0,
+                height: 18.0,
+            })
+        );
+        assert_eq!(
+            ax_caret_at_glyph_right_edge(ScreenRect {
+                x: 120.0,
+                y: 340.0,
+                width: 8.5,
+                height: 2.0,
+            }),
+            None
+        );
+        assert_eq!(
+            ax_caret_at_glyph_right_edge(ScreenRect {
+                x: 120.0,
+                y: 340.0,
+                width: -1.0,
+                height: 18.0,
+            }),
+            None
+        );
+    }
+
+    #[test]
+    fn element_box_anchor_accepts_compact_inputs_and_rejects_large_panes() {
+        assert_eq!(
+            ax_element_box_anchor(Point { x: 100.0, y: 820.0 }, 500.0, 24.0),
+            Some(ScreenRect {
+                x: 112.0,
+                y: 820.0,
+                width: 1.0,
+                height: 24.0,
+            })
+        );
+        assert_eq!(
+            ax_element_box_anchor(Point { x: 100.0, y: 700.0 }, 500.0, 120.0),
+            Some(ScreenRect {
+                x: 112.0,
+                y: 700.0,
+                width: 1.0,
+                height: 32.0,
+            })
+        );
+        assert_eq!(
+            ax_element_box_anchor(Point { x: 100.0, y: 700.0 }, 500.0, 300.0),
+            Some(ScreenRect {
+                x: 112.0,
+                y: 700.0,
+                width: 1.0,
+                height: 32.0,
+            })
+        );
+        assert_eq!(
+            ax_element_box_anchor(Point { x: 100.0, y: 100.0 }, 800.0, 301.0),
+            None
+        );
+        assert_eq!(
+            ax_element_box_anchor(Point { x: 100.0, y: 100.0 }, 0.0, 40.0),
+            None
+        );
+        assert_eq!(
+            ax_element_box_anchor(Point { x: 100.0, y: 100.0 }, 200.0, 0.0),
+            None
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn c_abi_caret_helpers_match_rust_logic() {
+        let valid = ScreenRect {
+            x: 10.0,
+            y: 20.0,
+            width: 8.0,
+            height: 18.0,
+        };
+        assert!(yk_ax_caret_valid(valid));
+
+        let mut out = ScreenRect {
+            x: 0.0,
+            y: 0.0,
+            width: 0.0,
+            height: 0.0,
+        };
+        // SAFETY: `out` joriy stekda yaroqli.
+        assert!(unsafe { yk_ax_caret_from_glyph(valid, &mut out) });
+        assert_eq!(
+            out,
+            ScreenRect {
+                x: 18.0,
+                y: 20.0,
+                width: 1.0,
+                height: 18.0,
+            }
+        );
+
+        // SAFETY: `out` joriy stekda yaroqli.
+        assert!(unsafe { yk_ax_element_box_anchor(100.0, 500.0, 400.0, 60.0, &mut out) });
+        assert_eq!(
+            out,
+            ScreenRect {
+                x: 112.0,
+                y: 500.0,
+                width: 1.0,
+                height: 32.0,
             }
         );
     }
