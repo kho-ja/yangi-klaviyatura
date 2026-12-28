@@ -1011,7 +1011,7 @@ fn settings_apps_and_about_tabs_render_with_linux_version() {
             checked: false,
         },
     ];
-    let apps_frame = render_settings(
+    let apps_frame = render_settings_for_os(
         &SettingsView {
             screen: 2,
             hover: -1,
@@ -1021,9 +1021,10 @@ fn settings_apps_and_about_tabs_render_with_linux_version() {
             version: "0.4.0-linux",
             rows: &apps_empty,
         },
+        TargetOs::Linux,
         1,
     );
-    let about_frame = render_settings(
+    let about_frame = render_settings_for_os(
         &SettingsView {
             screen: 4,
             hover: 14,
@@ -1033,6 +1034,7 @@ fn settings_apps_and_about_tabs_render_with_linux_version() {
             version: "0.4.0-linux",
             rows: &about_rows,
         },
+        TargetOs::Linux,
         1,
     );
     assert_eq!(apps_frame.len(), 660 * 396 * 3);
