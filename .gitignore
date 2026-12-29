@@ -22,3 +22,6 @@ release/
 __pycache__/
 *.pyc
 
+
+# Windows installer diagnostics
+/yk-install-*.log
