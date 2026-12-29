@@ -517,27 +517,14 @@ mod tests {
     /// `target/release/data` git'ga kirmaydi, shuning uchun yo'q bo'lsa
     /// test o'tkazib yuboriladi (yangi klonda `cargo test` yashil qoladi).
     fn state_with_resources() -> Option<DaemonState> {
-        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("..")
-            .join("target")
-            .join("release")
-            .join("data");
-        if !data.join("model.bin").exists() {
-            return None;
-        }
-        let suffix_path = ["suffixes.txt", "uz_UZ.aff"]
-            .iter()
-            .map(|name| data.join(name))
-            .find(|p| p.exists());
-        let mut engine = Engine::new();
-        let loaded = engine.load_resources(
-            &data.join("model.bin"),
-            &data.join("lexicon.txt"),
-            Some(&data.join("english_reject.txt")),
-            suffix_path.as_deref(),
-        );
-        loaded.then(|| DaemonState::with_engine(engine))
+        let data = std::env::var_os("YANGI_KLAVIYATURA_DATA")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| {
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/release/data")
+            });
+        yangi_klaviyatura_engine::resources::ResourcePaths::discover(&data)
+            .load()
+            .map(DaemonState::with_engine)
     }
 
     #[test]

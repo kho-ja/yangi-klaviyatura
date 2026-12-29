@@ -53,6 +53,7 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
     gir1.2-atspi-2.0 \
     fonts-dejavu-core \
     fonts-noto-core \
+    libfontconfig1-dev \
     pkg-config \
     && rm -rf /var/lib/apt/lists/*
 
@@ -66,16 +67,15 @@ docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
 echo "==> Starting Linux desktop container on http://localhost:${PORT}/vnc.html?autoconnect=1&resize=scale ..."
 docker run -d --rm \
     --name "$CONTAINER" \
-    -p "${PORT}:6080" \
+    --cpus=2 --memory=3g \
+    -e CARGO_BUILD_JOBS=2 -e CARGO_PROFILE_DEV_DEBUG=0 \
+    -p "127.0.0.1:${PORT}:6080" \
     -v "$REPO_ROOT:/workspace" \
     -v yk-linux-cargo-cache:/usr/local/cargo/registry \
     "$IMAGE" \
-    bash -lc '
+    bash -c '
         set -e
-        if [ ! -x /workspace/target/linux-docker/debug/yangi-klaviyatura-linux ] || [ "${YK_REBUILD:-0}" = "1" ]; then
-            echo "==> Building yangi-klaviyatura-linux (target_os=linux)..."
-            cargo build -p yangi-klaviyatura-linux
-        fi
+        cargo build --locked -p yangi-klaviyatura-linux
         Xvfb :1 -screen 0 1280x800x24 &
         sleep 1
         eval "$(dbus-launch --sh-syntax)"

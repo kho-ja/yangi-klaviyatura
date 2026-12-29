@@ -1,5 +1,6 @@
 //! Mahalliy lug'atdan eng yuqori balli takliflar. Qisqa prefikslarni hook o'rnatilishidan oldin hisoblaymiz.
 use std::{collections::HashMap, path::Path};
+use yangi_klaviyatura_core::Output;
 use yangi_klaviyatura_engine::lexicon::MmapLexicon;
 const LIMIT: usize = 20;
 type Top = Vec<(u64, String)>;
@@ -42,14 +43,100 @@ pub fn commit_diff(prefix: &str, word: &str) -> (usize, String) {
     (delete_chars, format!("{suffix} "))
 }
 
+/// Tik oynada beshta qator bor. Gorizontal oynada sig'imni platforma hisoblaydi.
+pub const PAGE_SIZE: usize = 5;
+
+/// Strelka bosilguncha birinchi taklifni faqat Tab qabul qiladi.
+/// Birinchi qatorga qaytganda esa Enter ham ishlashi uchun bu ikki holatni ajratamiz.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Selection(Option<usize>);
+
+#[derive(Clone, Copy, Debug)]
+pub enum SuggestionKey {
+    Up,
+    Down,
+    Tab,
+    Enter,
+    Escape,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum SuggestionAction {
+    PassThrough,
+    Navigate(Selection),
+    Dismiss,
+    Accept(Output),
+}
+
+impl Selection {
+    pub fn index(self) -> usize {
+        self.0.unwrap_or(0)
+    }
+
+    /// Tanlangan qator oxirga yetganda oynani bittadan siljitamiz.
+    pub fn visible(self, len: usize, capacity: usize) -> std::ops::Range<usize> {
+        let count = capacity.min(len);
+        let start = (self.index() + 1).min(len).saturating_sub(count);
+        start..start + count
+    }
+
+    pub fn page(self, words: &[String], capacity: usize) -> (&[String], Option<usize>) {
+        let range = self.visible(words.len(), capacity);
+        let relative = self
+            .0
+            .filter(|i| range.contains(i))
+            .map(|i| i - range.start);
+        (&words[range], relative)
+    }
+
+    pub fn accept_visible(
+        self,
+        words: &[String],
+        capacity: usize,
+        row: usize,
+        prefix: &str,
+    ) -> Option<Output> {
+        let word = self.page(words, capacity).0.get(row)?;
+        Some(replacement(prefix, word))
+    }
+
+    pub fn key(self, key: SuggestionKey, words: &[String], prefix: &str) -> SuggestionAction {
+        use SuggestionAction::*;
+        use SuggestionKey::*;
+        let n = words.len();
+        if n == 0 {
+            return PassThrough;
+        }
+        let index = self.index().min(n - 1);
+        match key {
+            Up => Navigate(Self(Some((index + n - 1) % n))),
+            Down => Navigate(Self(Some((index + 1) % n))),
+            Escape => Dismiss,
+            Enter if self.0.is_none() => PassThrough,
+            Tab | Enter => Accept(replacement(prefix, &words[index])),
+        }
+    }
+}
+
+fn replacement(prefix: &str, word: &str) -> Output {
+    let (delete_before, text) = commit_diff(prefix, word);
+    Output::Replace {
+        delete_before,
+        text,
+    }
+}
+
 impl Dictionary {
     pub fn load(path: &Path) -> std::io::Result<Self> {
         let normalized = path.with_file_name("suggestions.bin");
-        let map = MmapLexicon::load(if path.ends_with("lexicon.bin") && normalized.exists() {
-            &normalized
+        let map = if path.ends_with("lexicon.bin") && normalized.is_file() {
+            MmapLexicon::load(&normalized).or_else(|err| {
+                eprintln!("Taklif indeksi yuklanmadi, asosiy lug'at ishlatiladi: {err}");
+                MmapLexicon::load(path)
+            })?
         } else {
-            path
-        })?;
+            MmapLexicon::load(path)?
+        };
         let mut short = HashMap::new();
         map.visit_prefix("", |w, n| {
             for (i, _) in w.char_indices().skip(1).take(3) {
@@ -156,6 +243,82 @@ impl Dictionary {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn keyboard_acceptance_requires_explicit_navigation_for_enter() {
+        use SuggestionAction::*;
+        use SuggestionKey::*;
+        let initial = Selection::default();
+        for key in [Tab, Enter, Escape, Up, Down] {
+            assert_eq!(initial.key(key, &[], "ö"), PassThrough);
+        }
+        let words = ["özbek".into(), "ölka".into()];
+        let first = Accept(Output::Replace {
+            delete_before: 0,
+            text: "zbek ".into(),
+        });
+        assert_eq!(initial.key(Enter, &words, "ö"), PassThrough);
+        assert_eq!(initial.key(Tab, &words, "ö"), first);
+        assert_eq!(initial.key(Escape, &words, "ö"), Dismiss);
+        let Navigate(last) = initial.key(Up, &words, "ö") else {
+            panic!()
+        };
+        assert_eq!(last.page(&words, PAGE_SIZE), (&words[..], Some(1)));
+        assert_eq!(
+            last.key(Enter, &words, "ö"),
+            Accept(Output::Replace {
+                delete_before: 0,
+                text: "lka ".into()
+            })
+        );
+        assert_eq!(last.key(Tab, &words, "ö"), last.key(Enter, &words, "ö"));
+        let Navigate(back) = last.key(Down, &words, "ö") else {
+            panic!()
+        };
+        assert_eq!(back.page(&words, PAGE_SIZE), (&words[..], Some(0)));
+        assert_eq!(back.key(Enter, &words, "ö"), first);
+    }
+
+    #[test]
+    fn clicks_are_relative_to_the_rendered_page() {
+        let words: Vec<_> = (0..12).map(|i| format!("s{i}")).collect();
+        let SuggestionAction::Navigate(last) =
+            Selection::default().key(SuggestionKey::Up, &words, "s")
+        else {
+            panic!()
+        };
+        for capacity in [1, 3, PAGE_SIZE] {
+            let start = words.len() - capacity;
+            assert_eq!(
+                last.page(&words, capacity),
+                (&words[start..], Some(capacity - 1))
+            );
+            assert_eq!(
+                last.accept_visible(&words, capacity, 0, "s"),
+                Some(Output::Replace {
+                    delete_before: 0,
+                    text: format!("{start} ")
+                })
+            );
+            assert_eq!(last.accept_visible(&words, capacity, capacity, "s"), None);
+        }
+        assert_eq!(last.page(&words, 0), (&[][..], None));
+        assert_eq!(last.accept_visible(&words, 0, 0, "s"), None);
+    }
+
+    #[test]
+    fn unreadable_suggestions_fall_back_to_binary_lexicon() {
+        let dir = std::env::temp_dir().join(format!("yk-fallback-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("lexicon.bin");
+        let entries = [("salom".to_owned(), 9)].into();
+        yangi_klaviyatura_engine::lexicon::write_binary_lexicon(&entries, &path).unwrap();
+        std::fs::write(dir.join("suggestions.bin"), b"invalid").unwrap();
+        let loaded = Dictionary::load(&path);
+        let words = loaded.map(|dictionary| dictionary.words("sal", false));
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(words.unwrap(), ["salom"]);
+    }
+
     #[test]
     fn short_and_long_prefixes() {
         let path = std::env::temp_dir().join(format!("yk-words-{}.bin", std::process::id()));

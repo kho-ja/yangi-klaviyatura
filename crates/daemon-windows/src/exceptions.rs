@@ -105,6 +105,9 @@ pub fn matches_window() -> bool {
     // SAFETY: faol oynani kesh bilan soliştiramiz.
     unsafe { GetForegroundWindow() == WINDOW.get() && !WINDOW.get().0.is_null() }
 }
+pub fn page_len() -> usize {
+    APPS.with_borrow(|a| a.len().saturating_sub(OFFSET.get()).min(3))
+}
 pub fn page() -> Vec<String> {
     APPS.with_borrow(|a| a.iter().skip(OFFSET.get()).take(3).cloned().collect())
 }

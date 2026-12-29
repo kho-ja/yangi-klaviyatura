@@ -1,9 +1,9 @@
 ; Yangi O'zbek Klaviaturasi — Windows Setup Installer (Inno Setup 6)
 ; Build via:
-;   pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/package-windows-release.ps1 -Version 0.2.0
+;   pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/package-windows-release.ps1 -Version 0.6.0
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.2.0"
+  #define MyAppVersion "0.6.0"
 #endif
 
 #ifndef SourceDir
@@ -19,6 +19,8 @@
 #endif
 
 [Setup]
+SetupIconFile=..\..\crates\daemon-windows\active.ico
+UninstallDisplayIcon={app}\yangi_klaviyatura_tsf.dll,0
 AppId={{A1B2C3D4-E5F6-7890-ABCD-EF1234567890}
 AppName=Yangi O'zbek Klaviaturasi
 AppVersion={#MyAppVersion}
@@ -53,11 +55,35 @@ FinishedLabel=Setup has finished installing [name] on your computer.%n%nPress Wi
 
 [Files]
 Source: "{#SourceDir}\yangi_klaviyatura_tsf.dll"; DestDir: "{app}"; Flags: ignoreversion regserver 64bit uninsrestartdelete
+#if FileExists(DataDir + "\model.bin")
 Source: "{#DataDir}\model.bin"; DestDir: "{app}\data"; Flags: ignoreversion
+#else
+Source: "{#DataDir}\model.ykmm"; DestDir: "{app}\data"; Flags: ignoreversion
+#endif
+#if FileExists(DataDir + "\lexicon.bin")
+Source: "{#DataDir}\lexicon.bin"; DestDir: "{app}\data"; Flags: ignoreversion
+#else
 Source: "{#DataDir}\lexicon.txt"; DestDir: "{app}\data"; Flags: ignoreversion
+#endif
 Source: "{#DataDir}\english_reject.txt"; DestDir: "{app}\data"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#DataDir}\uz_UZ.aff"; DestDir: "{app}\data"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#DataDir}\suffixes.txt"; DestDir: "{app}\data"; Flags: ignoreversion skipifsourcedoesntexist
+
+Source: "{#DataDir}\affixes.txt"; DestDir: "{app}\data"; Flags: ignoreversion skipifsourcedoesntexist
+
+[InstallDelete]
+#if !FileExists(DataDir + "\suffixes.txt") && (FileExists(DataDir + "\affixes.txt") || FileExists(DataDir + "\uz_UZ.aff"))
+Type: files; Name: "{app}\data\suffixes.txt"
+#endif
+#if !FileExists(DataDir + "\affixes.txt") && FileExists(DataDir + "\uz_UZ.aff")
+Type: files; Name: "{app}\data\affixes.txt"
+#endif
+#if !FileExists(DataDir + "\model.bin")
+Type: files; Name: "{app}\data\model.bin"
+#endif
+#if !FileExists(DataDir + "\lexicon.bin")
+Type: files; Name: "{app}\data\lexicon.bin"
+#endif
 
 [Run]
 ; Grant Windows 11 AppContainer (Notepad, Edge, UWP) read+execute access silently.

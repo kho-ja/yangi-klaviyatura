@@ -105,34 +105,48 @@ pub fn controls(
         panel.scale = scale;
         panel.window.set_size(size);
         let ui = &panel.ui;
-        let strings = |v: Vec<&str>| {
-            slint::ModelRc::new(slint::VecModel::from(
-                v.into_iter()
-                    .map(slint::SharedString::from)
+        if screen >= 2 {
+            let rows: Vec<_> = rows
+                .iter()
+                .map(|&(label, note, checked)| yk_desktop_ui::SettingsRow {
+                    label,
+                    note,
+                    checked,
+                })
+                .collect();
+            let view = yk_desktop_ui::SettingsView {
+                screen: (screen - 2) as u8,
+                hover,
+                power: enabled,
+                excluded,
+                unavailable: false,
+                version: env!("CARGO_PKG_VERSION"),
+                rows: &rows,
+            };
+            yk_desktop_ui::configure_settings(ui, &view, yk_desktop_ui::TargetOs::Windows);
+        } else {
+            let strings = |v: Vec<&str>| {
+                slint::ModelRc::new(slint::VecModel::from(
+                    v.into_iter()
+                        .map(slint::SharedString::from)
+                        .collect::<Vec<_>>(),
+                ))
+            };
+            ui.set_version(env!("CARGO_PKG_VERSION").into());
+            ui.set_labels(strings(rows.iter().map(|r| r.0).collect()));
+            ui.set_notes(strings(rows.iter().map(|r| r.1).collect()));
+            ui.set_flags(slint::ModelRc::new(slint::VecModel::from(
+                std::iter::once(enabled)
+                    .chain(rows.iter().map(|r| r.2))
                     .collect::<Vec<_>>(),
-            ))
-        };
-        ui.set_version(env!("CARGO_PKG_VERSION").into());
-        ui.set_tabs(strings(vec![
-            "Umumiy",
-            "Yoziş",
-            "Ilovalar",
-            "Maxfiylik",
-            "Dastur haqida",
-        ]));
-        ui.set_labels(strings(rows.iter().map(|r| r.0).collect()));
-        ui.set_notes(strings(rows.iter().map(|r| r.1).collect()));
-        ui.set_flags(slint::ModelRc::new(slint::VecModel::from(
-            std::iter::once(enabled)
-                .chain(rows.iter().map(|r| r.2))
-                .collect::<Vec<_>>(),
-        )));
-        ui.set_excluded(excluded);
-        ui.set_hover(hover);
-        if screen < 0 && ui.get_wave_image().size().width == 0 {
-            ui.set_wave_image(yk_desktop_ui::waves());
+            )));
+            ui.set_excluded(excluded);
+            ui.set_hover(hover);
+            if screen < 0 && ui.get_wave_image().size().width == 0 {
+                ui.set_wave_image(yk_desktop_ui::waves());
+            }
+            ui.set_screen(screen);
         }
-        ui.set_screen(screen);
         panel.render(size, (width * height) as usize);
         show(&panel.dib);
     });

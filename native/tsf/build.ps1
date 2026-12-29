@@ -9,6 +9,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+. (Join-Path $repoRoot 'scripts/model-data.ps1')
 $buildDir = Join-Path $PSScriptRoot 'out-msvc'
 $cargo = (Get-Command cargo -ErrorAction SilentlyContinue).Source
 if (-not $cargo) {
@@ -43,7 +44,17 @@ if (Test-Path $vswhere) {
             default { $null }
         }
         if ($year) {
-            $configureArgs += @('-G', "Visual Studio $major $year", '-A', 'x64')
+            $generator = "Visual Studio $major $year"
+            $cache = Join-Path $buildDir 'CMakeCache.txt'
+            # CMake cannot switch generators in an existing cache. Keep the built DLL and data.
+            if (Test-Path -LiteralPath $cache) {
+                $cached = Get-Content -LiteralPath $cache
+                if ($cached -notcontains "CMAKE_GENERATOR:INTERNAL=$generator" -or
+                    $cached -notcontains 'CMAKE_GENERATOR_PLATFORM:INTERNAL=x64') {
+                    $configureArgs += '--fresh'
+                }
+            }
+            $configureArgs += @('-G', $generator, '-A', 'x64')
         }
     }
 }
@@ -61,10 +72,9 @@ if ($LASTEXITCODE -ne 0) { throw "ABI runtime smoke test failed ($LASTEXITCODE)"
 # Stage data/ next to the TSF DLL and grant AppContainer read+execute permissions.
 $outDir = Join-Path $buildDir $Configuration
 $srcDataDir = Join-Path $repoRoot 'target\release\data'
-if (Test-Path (Join-Path $srcDataDir 'model.bin')) {
+if (Test-KeyboardModel $srcDataDir) {
     $dstDataDir = Join-Path $outDir 'data'
-    New-Item -ItemType Directory -Force -Path $dstDataDir | Out-Null
-    Copy-Item -Force -Path (Join-Path $srcDataDir '*') -Destination $dstDataDir
+    Copy-KeyboardData $srcDataDir $dstDataDir
     & icacls $dstDataDir /grant '*S-1-15-2-1:(OI)(CI)(RX)' | Out-Null
 }
 $tsfDll = Join-Path $outDir 'yangi_klaviyatura_tsf.dll'

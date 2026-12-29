@@ -77,6 +77,15 @@ extern bool yk_popup_frame(
     uint8_t *out,
     size_t len
 );
+typedef struct {
+    uint8_t tab;
+    size_t apps;
+    bool dictionary;
+    bool model;
+} YKSettingsInput;
+extern const int32_t YK_SETTINGS_WIDTH, YK_SETTINGS_HEIGHT;
+extern int32_t yk_settings_hit(YKSettingsInput input, int32_t x, int32_t y);
+extern int32_t yk_settings_next(YKSettingsInput input, int32_t current, bool backwards);
 extern bool yk_render_settings(
     uint8_t screen,
     int32_t hover,
@@ -272,6 +281,10 @@ static void showAutostartErrorAlert(NSString *detail) {
     [alert runModal];
 }
 
+// Drawing and the event tap share the main thread. Keep launchctl out of
+// animation frames and pointer hover redraws.
+static BOOL autostartEnabled;
+
 static BOOL launchAgentEnabled(void) {
     if (isSystemBundleInstall() && hasSystemLaunchAgent()) {
         NSString *domain = [NSString stringWithFormat:@"gui/%u", (unsigned int)getuid()];
@@ -357,6 +370,11 @@ static void setLaunchAgentEnabled(BOOL enabled) {
         showAutostartErrorAlert([NSString stringWithFormat:@"LaunchAgent yozilmadi (%@): %@",
             path, err.localizedDescription ?: @"noma’lum xato"]);
     }
+}
+
+static void toggleAutostart(void) {
+    setLaunchAgentEnabled(!autostartEnabled);
+    autostartEnabled = launchAgentEnabled();
 }
 
 typedef NS_ENUM(NSUInteger, YKIcon) {
@@ -1138,64 +1156,14 @@ void yk_show_suggestions(const char *const *words, size_t count, int32_t selecte
     return self.appsList.count > 0 ? (NSInteger)((self.appsList.count + 2) / 3) : 1;
 }
 
-- (NSInteger)visibleRowCount {
-    switch (self.tab) {
-        case 0: return 4;
-        case 1: return 4;
-        case 2: {
-            NSInteger start = self.appPage * 3;
-            if (start >= (NSInteger)self.appsList.count) return 1; // "Oçiq ilova topilmadi"
-            return MIN(3, (NSInteger)self.appsList.count - start);
-        }
-        default: return 3;
-    }
-}
-
-- (BOOL)isRowInteractive:(NSInteger)row {
-    if (row < 0 || row >= [self visibleRowCount]) return NO;
-    switch (self.tab) {
-        case 0: return YES;
-        case 1:
-            if (row == 0) return yk_has_dictionary() ? YES : NO;
-            if (row == 1) return yk_has_model() ? YES : NO;
-            return row == 2; // row 3 ("Zaxira tugmalar") is info-only
-        case 2:
-            return self.appsList.count > 0 && (self.appPage * 3 + row) < (NSInteger)self.appsList.count;
-        case 4:
-            return row == 2; // "Taniştiruvni qayta oçiş  ›"
-        default:
-            return NO; // Maxfiylik tab is info-only
-    }
+- (YKSettingsInput)settingsInput {
+    NSInteger remaining = (NSInteger)self.appsList.count - self.appPage * 3;
+    return (YKSettingsInput){(uint8_t)self.tab, (size_t)MAX(remaining, 0),
+                             yk_has_dictionary(), yk_has_model()};
 }
 
 - (NSInteger)hitTestPoint:(NSPoint)p {
-    // Tabs (left sidebar): j = 0..4 -> hover 10..14
-    if (p.x >= 12 && p.x < 174 && p.y >= 83 && p.y < 83 + 5 * 46) {
-        NSInteger rel = (NSInteger)p.y - 83;
-        if (rel % 46 < 40) {
-            return 10 + (rel / 46);
-        }
-    }
-    // Ilovalar footer buttons: 7 (refresh), 8 (prev), 9 (next)
-    if (self.tab == 2 && p.y >= 326 && p.y < 374) {
-        if (p.x >= 208 && p.x < 418) return 7;
-        if (p.x >= 418 && p.x < 521) return 8;
-        if (p.x >= 521 && p.x < 624) return 9;
-    }
-    // Rows: 0..visibleRowCount-1 (synced with Slint compact geometry for 4 rows)
-    NSInteger count = [self visibleRowCount];
-    if (p.x >= 194 && p.x < 652 && p.y >= 76 && p.y < 326) {
-        CGFloat pitch = (count > 3) ? 60.0 : 72.0;
-        CGFloat rowH = (count > 3) ? 58.0 : 70.0;
-        for (NSInteger i = 0; i < count; i++) {
-            CGFloat yTop = 76.0 + i * pitch;
-            CGFloat yBot = yTop + rowH;
-            if (p.y >= yTop && p.y < yBot) {
-                return [self isRowInteractive:i] ? i : -1;
-            }
-        }
-    }
-    return -1;
+    return yk_settings_hit([self settingsInput], (int32_t)floor(p.x), (int32_t)floor(p.y));
 }
 
 - (void)activateTarget:(NSInteger)target {
@@ -1211,7 +1179,7 @@ void yk_show_suggestions(const char *const *words, size_t count, int32_t selecte
         else if (target == 1) yk_toggle(1);
         else if (target == 2) toggleIndicatorPreference();
         else if (target == 3) {
-            setLaunchAgentEnabled(!launchAgentEnabled());
+            toggleAutostart();
             [self setNeedsDisplay:YES];
             [welcome.contentView setNeedsDisplay:YES];
         }
@@ -1250,7 +1218,7 @@ void yk_show_suggestions(const char *const *words, size_t count, int32_t selecte
 
 - (void)drawRect:(NSRect)rect {
     NSInteger scale = self.window.backingScaleFactor >= 2.0 ? 2 : 1;
-    NSInteger w = 660 * scale, h = 396 * scale;
+    NSInteger w = YK_SETTINGS_WIDTH * scale, h = YK_SETTINGS_HEIGHT * scale;
     NSBitmapImageRep *rep = reuseRGBRep(&_cachedRep, w, h);
     if (!rep) return;
 
@@ -1274,7 +1242,7 @@ void yk_show_suggestions(const char *const *words, size_t count, int32_t selecte
         checks[0] = [prefs boolForKey:@"power"];
         checks[1] = [prefs boolForKey:@"old"];
         checks[2] = [prefs boolForKey:@"indicator"];
-        checks[3] = launchAgentEnabled();
+        checks[3] = autostartEnabled;
     } else if (self.tab == 1) {
         BOOL hasDict = yk_has_dictionary() ? YES : NO;
         BOOL hasModel = yk_has_model() ? YES : NO;
@@ -1418,20 +1386,7 @@ void yk_show_suggestions(const char *const *words, size_t count, int32_t selecte
         return;
     }
     if (code == 125 || code == 126) { // Down / Up
-        NSInteger count = [self visibleRowCount];
-        if (count <= 0) return;
-        NSInteger step = (code == 125) ? 1 : -1;
-        NSInteger start = (self.hover < 0 || self.hover >= count)
-            ? ((step > 0) ? 0 : (count - 1))
-            : (self.hover + count + step) % count;
-        NSInteger next = -1;
-        for (NSInteger n = 0; n < count; n++) {
-            NSInteger cand = (start + count + n * step) % count;
-            if ([self isRowInteractive:cand]) {
-                next = cand;
-                break;
-            }
-        }
+        NSInteger next = yk_settings_next([self settingsInput], (int32_t)self.hover, code == 126);
         if (next != self.hover) {
             self.hover = next;
             [self setNeedsDisplay:YES];
@@ -1439,7 +1394,7 @@ void yk_show_suggestions(const char *const *words, size_t count, int32_t selecte
         return;
     }
     if (code == 36 || code == 76 || code == 49) { // Return / Enter / Space
-        if (self.hover >= 0 && [self isRowInteractive:self.hover]) {
+        if (self.hover >= 0) {
             [self activateTarget:self.hover];
         }
         return;
@@ -1458,7 +1413,7 @@ static uint16_t journeyBits(void) {
     if (!ready) bits |= (1u << 5);
     if (still) bits |= (1u << 6);
     if ([prefs boolForKey:@"sound"]) bits |= (1u << 7);
-    if (launchAgentEnabled()) bits |= (1u << 8);
+    if (autostartEnabled) bits |= (1u << 8);
     if (!yk_has_dictionary()) bits |= (1u << 9);
     return bits;
 }
@@ -1499,6 +1454,7 @@ static uint16_t journeyBits(void) {
         return;
     }
     self.page = MAX(0, page);
+    if (self.page == 3) autostartEnabled = launchAgentEnabled();
     self.began = NSProcessInfo.processInfo.systemUptime;
     trial.hidden = self.page != 2;
     [welcome makeFirstResponder:self.page == 2 ? (NSResponder *)trial : self];
@@ -1569,7 +1525,7 @@ static uint16_t journeyBits(void) {
         } else if (row == 1) {
             toggleIndicatorPreference();
         } else if (row == 2) {
-            setLaunchAgentEnabled(!launchAgentEnabled());
+            toggleAutostart();
             [settings.contentView setNeedsDisplay:YES];
         }
         playSound(NO);
@@ -1770,6 +1726,14 @@ static void hideTrayPopover(void) {
     }];
 }
 
+- (void)windowDidBecomeKey:(NSNotification *)note {
+    if (note.object == settings ||
+        (note.object == welcome && ((YKJourney *)welcome.contentView).page == 3)) {
+        autostartEnabled = launchAgentEnabled();
+        [[note.object contentView] setNeedsDisplay:YES];
+    }
+}
+
 - (void)windowDidResignKey:(NSNotification *)note {
     if (note.object == trayPanel) {
         hideTrayPopover();
@@ -1779,7 +1743,7 @@ static void hideTrayPopover(void) {
 - (void)showSettings:(id)sender {
     hideTrayPopover();
     if (!settings) {
-        NSRect frame = NSMakeRect(0, 0, 660, 396);
+        NSRect frame = NSMakeRect(0, 0, YK_SETTINGS_WIDTH, YK_SETTINGS_HEIGHT);
         settings = [[NSWindow alloc] initWithContentRect:frame
             styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
             backing:NSBackingStoreBuffered defer:NO];

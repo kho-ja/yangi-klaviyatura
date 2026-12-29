@@ -26,17 +26,14 @@ static const wchar_t* kServiceName = L"Yangi O'zbek Klaviaturasi (TSF)";
 static const wchar_t* kProfileDesc = L"O'zbek (Yangi)";
 
 #endif
-#pragma comment(linker, "/EXPORT:DllGetClassObject")
-#pragma comment(linker, "/EXPORT:DllCanUnloadNow")
-#pragma comment(linker, "/EXPORT:DllRegisterServer")
-#pragma comment(linker, "/EXPORT:DllUnregisterServer")
 
 static HMODULE g_hModule = nullptr;
 static LONG g_cRef = 0;
 
-static bool FileExistsW(const std::wstring& path) {
-    const DWORD attrs = GetFileAttributesW(path.c_str());
-    return attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY);
+static bool HasModel(const std::wstring& dir) {
+    static_assert(sizeof(wchar_t) == sizeof(std::uint16_t), "Windows wchar_t must be UTF-16");
+    return yangi_engine_has_model(
+        reinterpret_cast<const std::uint16_t*>(dir.data()), dir.size()) != 0;
 }
 
 static std::wstring FindDataDir() {
@@ -49,19 +46,19 @@ static std::wstring FindDataDir() {
     if (slash == std::wstring::npos) return {};
     dir.resize(slash);
 
-    // 1. Check `<dll_dir>\data\model.bin` first.
+    // 1. Check `<dll_dir>\data` first.
     {
         const std::wstring candidate = dir + L"\\data";
-        if (FileExistsW(candidate + L"\\model.bin")) return candidate;
+        if (HasModel(candidate)) return candidate;
     }
 
     // 2. Walk up to 5 parent directories for dev layout (`target\release\data` or `data`).
     std::wstring cur = dir;
     for (int depth = 0; depth < 5; ++depth) {
         const std::wstring relData = cur + L"\\target\\release\\data";
-        if (FileExistsW(relData + L"\\model.bin")) return relData;
+        if (HasModel(relData)) return relData;
         const std::wstring directData = cur + L"\\data";
-        if (FileExistsW(directData + L"\\model.bin")) return directData;
+        if (HasModel(directData)) return directData;
 
         const std::size_t p = cur.find_last_of(L"\\/");
         if (p == std::wstring::npos) break;
@@ -739,7 +736,7 @@ static const GUID kSupportCategories[] = {
     GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT,
 };
 
-static HRESULT RegisterComServer() {
+static HRESULT RegisterComServer(const wchar_t* dllPath) {
     wchar_t legacyPath[128];
     StringCchPrintfW(legacyPath, 128, L"CLSID\\%s", kClsidString);
     RegDeleteTreeW(HKEY_CURRENT_USER, legacyPath);
@@ -763,11 +760,6 @@ static HRESULT RegisterComServer() {
         HKEY_LOCAL_MACHINE, inprocKeyPath, 0, nullptr, 0, KEY_WRITE, nullptr, &hKey, nullptr);
     if (err != ERROR_SUCCESS) return HRESULT_FROM_WIN32(err);
 
-    wchar_t dllPath[MAX_PATH] = {};
-    if (GetModuleFileNameW(g_hModule, dllPath, MAX_PATH) == 0) {
-        RegCloseKey(hKey);
-        return HRESULT_FROM_WIN32(GetLastError());
-    }
     RegSetValueExW(
         hKey, nullptr, 0, REG_SZ,
         reinterpret_cast<const BYTE*>(dllPath),
@@ -812,8 +804,12 @@ extern "C" HRESULT __stdcall DllCanUnloadNow() {
     return (g_cRef == 0) ? S_OK : S_FALSE;
 }
 
-extern "C" __declspec(dllexport) HRESULT __stdcall DllRegisterServer() {
-    HRESULT hr = RegisterComServer();
+extern "C" HRESULT __stdcall DllRegisterServer() {
+    wchar_t dllPath[MAX_PATH] = {};
+    const DWORD length = GetModuleFileNameW(g_hModule, dllPath, MAX_PATH);
+    if (!length) return HRESULT_FROM_WIN32(GetLastError());
+    if (length >= MAX_PATH) return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
+    HRESULT hr = RegisterComServer(dllPath);
     if (FAILED(hr)) return hr;
 
     const HRESULT hrCoInit = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
@@ -833,8 +829,8 @@ extern "C" __declspec(dllexport) HRESULT __stdcall DllRegisterServer() {
             GUID_PROFILE_YangiKlaviyatura,
             kProfileDesc,
             static_cast<ULONG>(wcslen(kProfileDesc)),
-            L"",
-            0,
+            dllPath,
+            length,
             0,
             nullptr,
             0,
@@ -867,7 +863,7 @@ extern "C" __declspec(dllexport) HRESULT __stdcall DllRegisterServer() {
     return hr;
 }
 
-extern "C" __declspec(dllexport) HRESULT __stdcall DllUnregisterServer() {
+extern "C" HRESULT __stdcall DllUnregisterServer() {
     const HRESULT hrCoInit = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     const BOOL coInit = (hrCoInit == S_OK || hrCoInit == S_FALSE);
 

@@ -4863,7 +4863,7 @@ version = "0.1.0"
 
 [[package]]
 name = "yangi-klaviyatura-daemon-common"
-version = "0.2.0"
+version = "0.6.0"
 dependencies = [
  "yangi-klaviyatura-core",
  "yangi-klaviyatura-engine",
@@ -4881,7 +4881,7 @@ dependencies = [
 
 [[package]]
 name = "yangi-klaviyatura-linux"
-version = "0.2.0"
+version = "0.6.0"
 dependencies = [
  "evdev",
  "libc",
@@ -4893,7 +4893,7 @@ dependencies = [
 
 [[package]]
 name = "yangi-klaviyatura-macos"
-version = "0.2.0"
+version = "0.6.0"
 dependencies = [
  "yangi-klaviyatura-core",
  "yangi-klaviyatura-daemon-common",
@@ -4912,7 +4912,7 @@ dependencies = [
 
 [[package]]
 name = "yangi-klaviyatura-windows"
-version = "0.1.29"
+version = "0.6.0"
 dependencies = [
  "embed-resource",
  "slint",
@@ -4943,7 +4943,7 @@ dependencies = [
 
 [[package]]
 name = "yk-desktop-ui"
-version = "0.2.0"
+version = "0.6.0"
 dependencies = [
  "slint",
 ]

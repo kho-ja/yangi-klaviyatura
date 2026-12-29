@@ -23,6 +23,7 @@ pub mod ffi;
 pub mod lexicon;
 pub mod ngram;
 pub mod normalize;
+pub mod resources;
 
 use std::collections::HashSet;
 
@@ -336,14 +337,16 @@ impl Engine {
     pub fn backspace(&mut self) {
         self.after_dot = false;
         self.mark_stale();
-        // Qoidalar holati ham tozalanadi — aks holda o'chirilgan `o`/`g`
-        // eslab qoladi va keyingi apostrof noto'g'ri konvertatsiya qiladi.
+        // Tutuq belgisi o'chirilgan harfga emas, ekranda qolgan oxirgi harfga tegishli.
         self.rules.reset();
         if let Some(span) = self.word.spans.pop() {
             for _ in 0..span {
                 self.word.raw.pop();
             }
             self.word.emitted.pop();
+            if let Some(last) = self.word.emitted.chars().next_back() {
+                let _ = self.rules.push(last);
+            }
         }
     }
 
@@ -829,6 +832,28 @@ mod tests {
         let _ = apply("ozbek ", &mut e);
         e.push('x'); // boshqa belgi kiritildi
         assert!(e.try_undo().is_none(), "boshqa belgidan keyin undo bo'lmasligi kerak");
+    }
+
+    #[test]
+    fn backspace_restores_only_the_remaining_tutuq_host() {
+        for (typed, expected) in [
+            ("ox", "ö"),
+            ("Gx", "Ğ"),
+            ("go'", "ğ"),
+            ("o'x", "ö'"),
+            ("og", "ö"),
+            ("g", "'"),
+        ] {
+            let mut engine = Engine::new();
+            let mut screen = apply(typed, &mut engine);
+            screen.pop();
+            engine.backspace();
+            for output in engine.push('\'') {
+                output.apply_to(&mut screen);
+            }
+            assert_eq!(screen, expected, "{typed}");
+            assert_eq!(engine.completion_prefix(), expected);
+        }
     }
 
     #[test]

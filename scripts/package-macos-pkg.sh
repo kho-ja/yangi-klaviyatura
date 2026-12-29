@@ -4,7 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-DEFAULT_VERSION="0.2.0"
+DEFAULT_VERSION="0.6.0"
 if [ -f "$REPO_ROOT/crates/daemon-macos/Cargo.toml" ]; then
     parsed_version="$(tr -d '\r' < "$REPO_ROOT/crates/daemon-macos/Cargo.toml" | sed -n 's/^version = "\([^"]*\)"/\1/p' | head -n 1 || true)"
     if [ -n "$parsed_version" ]; then
@@ -22,8 +22,8 @@ if [ ! -f "$BIN" ]; then
     echo "Missing binary: $BIN" >&2
     exit 1
 fi
-if [ ! -f "$DATA_DIR/model.bin" ]; then
-    echo "Missing model.bin in: $DATA_DIR" >&2
+if [ ! -f "$DATA_DIR/model.bin" ] && [ ! -f "$DATA_DIR/model.ykmm" ]; then
+    echo "Missing model.bin or model.ykmm in: $DATA_DIR" >&2
     exit 1
 fi
 if [ ! -f "$ICON_SRC" ]; then
@@ -49,7 +49,11 @@ cd "$REPO_ROOT"
 for name in lexicon.bin english_reject.txt uz_UZ.aff; do
     cp "$DATA_DIR/$name" "$DEST/"
 done
-cargo run --locked --release -p yangi-klaviyatura-engine --bin build_mapped -- "$DATA_DIR/model.bin" "$DEST/model.ykmm"
+if [ -f "$DATA_DIR/model.bin" ]; then
+    cargo run --locked --release -p yangi-klaviyatura-engine --bin build_mapped -- "$DATA_DIR/model.bin" "$DEST/model.ykmm"
+else
+    cp "$DATA_DIR/model.ykmm" "$DEST/model.ykmm"
+fi
 cargo run --locked --release -p yangi-klaviyatura-engine --bin build_suggestions -- "$DEST"
 
 cat > "$APP/Contents/Info.plist" <<EOF

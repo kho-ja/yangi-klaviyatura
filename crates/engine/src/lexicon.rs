@@ -372,7 +372,7 @@ pub fn find_lexicon_path(data_dir: &Path) -> Option<std::path::PathBuf> {
     ]
     .iter()
     .map(|name| data_dir.join(name))
-    .find(|path| path.exists())
+    .find(|path| path.is_file())
 }
 
 /// Tartiblangan `(so'z -> chastota)` xaritasini `lexicon.bin` (`YKLX` + `fst::Map`)

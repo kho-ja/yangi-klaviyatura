@@ -1,15 +1,16 @@
 ﻿# Windows rasmiy Setup (.exe) o'rnatgichini yig'adi (Inno Setup 6).
 # Ishlatish:
-#   pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/package-windows-release.ps1 -Version 0.2.0
+#   pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/package-windows-release.ps1 -Version 0.6.0
 [CmdletBinding()]
 param(
-    [string]$Version = '0.2.0',
+    [string]$Version = '0.6.0',
     [switch]$SkipBuild
 )
 
 $ErrorActionPreference = 'Stop'
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+. (Join-Path $PSScriptRoot 'model-data.ps1')
 $releaseRoot = Join-Path $repoRoot 'release'
 New-Item -ItemType Directory -Force -Path $releaseRoot | Out-Null
 
@@ -45,8 +46,8 @@ if (-not (Test-Path $tsfDll)) { throw "TSF DLL topilmadi: $tsfDll" }
 $dataDir = @(
     (Join-Path $sourceDir 'data'),
     (Join-Path $repoRoot 'target\release\data')
-) | Where-Object { Test-Path (Join-Path $_ 'model.bin') } | Select-Object -First 1
-if (-not $dataDir) { throw 'data/model.bin topilmadi' }
+) | Where-Object { Test-KeyboardModel $_ } | Select-Object -First 1
+if (-not $dataDir) { throw 'model.bin yoki model.ykmm topilmadi' }
 
 Write-Host "[2/2] Rasmiy Setup.exe yig'ilmoqda (v$Version)..." -ForegroundColor Cyan
 $issPath = Join-Path $repoRoot 'installer\windows\yangi-klaviyatura.iss'

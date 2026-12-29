@@ -36,7 +36,8 @@ Options:
                       4. python3 -m unittest discover -s crates/daemon-linux/tests -v
                       5. bash -n on all Linux scripts
                       6. --simulate E2E keystream checks
-                      7. UI PNG snapshot generation + pixel verification
+                      7. Settings hit areas at 1x and 2x
+                      8. UI PNG snapshot generation + pixel verification
   --snapshots-only  Quickly build & regenerate UI PNG snapshots in target/linux-ui-snapshots/
   --docker          Run full Linux target_os="linux" build, cargo test, and GTK3/xvfb-run
                     smoke test of panel.py inside an Ubuntu/Rust Docker container
@@ -107,35 +108,42 @@ print_summary() {
 
 run_simulate_checks() {
     local bin="$REPO_ROOT/target/debug/yangi-klaviyatura-linux"
-    cargo build --manifest-path "$REPO_ROOT/Cargo.toml" -p yangi-klaviyatura-linux
+    cargo build --locked --manifest-path "$REPO_ROOT/Cargo.toml" -p yangi-klaviyatura-linux || return 1
 
     local out1 out2
-    out1="$("$bin" --simulate "g ' i s h t Space")"
+    out1="$("$bin" --simulate "g ' i s h t Space")" || return 1
     echo "  simulate[new]: $out1"
     if [[ "$out1" != *"ğ"* && "$out1" != *"Ğ"* ]]; then
         echo "Expected converted 'ğ' in --simulate output for g'isht" >&2
         return 1
     fi
 
-    out2="$("$bin" --simulate "Ctrl+Alt+L o ' z b e k Space")"
+    out2="$("$bin" --simulate "Ctrl+Alt+L o ' z b e k Space")" || return 1
     echo "  simulate[old]: $out2"
-    if [[ "$out2" == *"ö"* ]]; then
+    if [[ "${out2%%$'\n'*}" != "matn: o'zbek " || "$out2" != *"active=true old=true"* ]]; then
         echo "Expected old-script passthrough (no 'ö') after Ctrl+Alt+L" >&2
         return 1
     fi
 
     local out3
-    out3="$("$bin" --simulate "Ctrl+Alt+Y o ' z b e k Space")"
+    out3="$("$bin" --simulate "Ctrl+Alt+Y o ' z b e k Space")" || return 1
     echo "  simulate[off]: $out3"
-    if [[ "$out3" == *"ö"* ]]; then
+    if [[ "${out3%%$'\n'*}" != "matn: o'zbek " || "$out3" != *"active=false"* ]]; then
         echo "Expected disabled passthrough (no 'ö') after Ctrl+Alt+Y" >&2
         return 1
     fi
 }
 
+check_shell_scripts() {
+    local script
+    for script in "$SCRIPT_DIR"/*linux*.sh "$SCRIPT_DIR/get.sh"; do
+        bash -n "$script" || return 1
+    done
+}
+
 run_snapshots() {
     local bin="$REPO_ROOT/target/debug/yangi-klaviyatura-linux"
-    cargo build --manifest-path "$REPO_ROOT/Cargo.toml" -p yangi-klaviyatura-linux
+    cargo build --locked --manifest-path "$REPO_ROOT/Cargo.toml" -p yangi-klaviyatura-linux || return 1
     python3 "$REPO_ROOT/scripts/render-linux-snapshots.py" --bin "$bin"
 }
 
@@ -156,7 +164,7 @@ run_docker_suite() {
 
     local image="yangi-klaviyatura-linux-test:latest"
     step_header "Building Linux test Docker image ($image)"
-    docker build -t "$image" - <<'DOCKERFILE'
+    docker build -t "$image" - <<'DOCKERFILE' || return 1
 FROM rust:1-bookworm
 
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
@@ -166,7 +174,7 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
     gir1.2-gtk-3.0 \
     gir1.2-atspi-2.0 \
     at-spi2-core \
-    xvfb \
+    xvfb xauth libfontconfig1-dev \
     dbus-x11 \
     pkg-config \
     libclang-dev \
@@ -177,7 +185,7 @@ WORKDIR /workspace
 DOCKERFILE
 
     step_header "Running Linux target_os=\"linux\" cargo test + GTK3 xvfb-run smoke test"
-    docker run --rm \
+    docker run --rm --cpus=2 --memory=3g -e CARGO_BUILD_JOBS=2 -e CARGO_PROFILE_DEV_DEBUG=0 \
         -v "$REPO_ROOT:/workspace:ro" \
         -e CARGO_TARGET_DIR=/tmp/yk-linux-target \
         "$image" \
@@ -185,43 +193,32 @@ DOCKERFILE
             echo "--- 1. cargo test (target_os = linux) ---"
             cargo test --manifest-path /workspace/Cargo.toml -p yk-desktop-ui -p yangi-klaviyatura-linux
 
+            cargo build --locked -p yangi-klaviyatura-linux
             echo "--- 2. panel.py unit tests ---"
             python3 -m unittest discover -s /workspace/crates/daemon-linux/tests -v
 
+            python3 scripts/check-settings-layout.py "$CARGO_TARGET_DIR/debug/yangi-klaviyatura-linux"
             echo "--- 3. GTK3 + xvfb-run smoke test for panel.py ---"
             xvfb-run -a dbus-run-session -- python3 - <<'"'"'PY'"'"'
 import json
 import os
 import socket
 import subprocess
-import tempfile
 import time
 
-with tempfile.TemporaryDirectory() as tmp:
-    daemon_sock_path = os.path.join(tmp, "daemon.sock")
-    panel_sock_path = os.path.join(tmp, "panel.sock")
-
-    srv = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
-    srv.bind(daemon_sock_path)
-    srv.settimeout(5.0)
-
-    bin_path = "/tmp/yk-linux-target/debug/yangi-klaviyatura-linux"
+bin_path = "/tmp/yk-linux-target/debug/yangi-klaviyatura-linux"
+layout = subprocess.check_output([bin_path, "--settings-layout"], text=True).strip()
+srv, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
+with srv, child:
     proc = subprocess.Popen(
-        ["python3", "/workspace/crates/daemon-linux/src/panel.py", panel_sock_path, daemon_sock_path, bin_path],
+        ["python3", "/workspace/crates/daemon-linux/src/panel.py", bin_path, layout],
+        stdin=child,
         env={**os.environ, "YANGI_KLAVIYATURA_ASSETS": "/workspace/crates/daemon-linux/assets"},
     )
+    child.close()
     try:
-        # Wait briefly for panel.py to bind its UnixDatagram socket
-        deadline = time.time() + 10.0
-        while not os.path.exists(panel_sock_path) and time.time() < deadline:
-            if proc.poll() is not None:
-                raise RuntimeError(f"panel.py exited early with code {proc.returncode}")
-            time.sleep(0.1)
-        if not os.path.exists(panel_sock_path):
-            raise RuntimeError("panel.py did not create its UnixDatagram socket in time")
-
         def send(obj):
-            srv.sendto(json.dumps(obj).encode("utf-8"), panel_sock_path)
+            srv.send(json.dumps(obj).encode("utf-8"))
 
         send({
             "t": "state",
@@ -238,11 +235,12 @@ with tempfile.TemporaryDirectory() as tmp:
             "has_model": True,
             "has_dict": True,
             "error": False,
-            "version": "0.2.0",
+            "version": "0.6.0",
             "fallback": "Shift+X -> ş",
             "exceptions": [],
         })
-        time.sleep(0.25)
+        send({"t": "settings"})
+        time.sleep(0.8)
         send({"t": "popup", "rev": 1, "selected": -1, "words": ["özbek", "özbekiston"]})
         time.sleep(0.25)
         send({"t": "osd", "kind": "active_new"})
@@ -258,7 +256,6 @@ with tempfile.TemporaryDirectory() as tmp:
         if proc.poll() is None:
             proc.kill()
             proc.wait()
-        srv.close()
 PY
         '
 }
@@ -283,7 +280,7 @@ run_step "Cargo clippy (-D warnings)" \
     cargo clippy --manifest-path "$REPO_ROOT/Cargo.toml" -p yk-desktop-ui -p yangi-klaviyatura-linux --all-targets -- -D warnings
 
 run_step "Python syntax check (panel.py + render-linux-snapshots.py)" \
-    python3 -m py_compile "$REPO_ROOT/crates/daemon-linux/src/panel.py" "$REPO_ROOT/scripts/render-linux-snapshots.py"
+    python3 -m py_compile "$REPO_ROOT/crates/daemon-linux/src/panel.py" "$REPO_ROOT/scripts/render-linux-snapshots.py" "$REPO_ROOT/scripts/linux-vnc-demo.py"
 
 if [ -d "$REPO_ROOT/crates/daemon-linux/tests" ]; then
     run_step "Python unit tests (crates/daemon-linux/tests)" \
@@ -293,16 +290,11 @@ else
     SKIP_COUNT=$((SKIP_COUNT + 1))
 fi
 
-run_step "Bash syntax check (Linux scripts)" \
-    bash -n \
-        "$REPO_ROOT/scripts/install-linux.sh" \
-        "$REPO_ROOT/scripts/uninstall-linux.sh" \
-        "$REPO_ROOT/scripts/package-linux-deb.sh" \
-        "$REPO_ROOT/scripts/get.sh" \
-        "$REPO_ROOT/scripts/test-linux.sh"
+run_step "Bash syntax check (Linux scripts)" check_shell_scripts
 
 run_step "E2E keystream simulation (--simulate)" run_simulate_checks
 
+run_step "Settings hit areas and rendered pixels" python3 "$REPO_ROOT/scripts/check-settings-layout.py" "$REPO_ROOT/target/debug/yangi-klaviyatura-linux"
 run_step "Linux UI PNG snapshots & pixel verification" run_snapshots
 
 print_summary

@@ -2,6 +2,8 @@
 
 Linux daemon to'g'ridan-to'g'ri kernel `evdev` + `uinput` darajasida ishlaydi — shuning uchun **Wayland** (GNOME, KDE, Sway, Hyprland) va **X11** da bir xil ishlaydi.
 
+Tayyor `.deb` va `.tar.gz` paketlari uchun x86-64 protsessor va glibc 2.35 yoki undan yangi versiya kerak. Versiyani `getconf GNU_LIBC_VERSION` orqali tekshiring.
+
 ## Tezkor o'rnatish
 
 ### 1. Bir qatorli o'rnatuvchi (`get.sh`)
@@ -15,12 +17,23 @@ Debian/Ubuntu tizimlarida avtomatik `.deb` paketini, boshqa x86_64 distributivla
 ### 2. `.deb` paketi orqali (Debian / Ubuntu)
 
 ```bash
-sudo apt install ./yangi-klaviyatura_<versiya>_amd64.deb
+sudo apt install ./yangi-klaviyatura_0.6.0_amd64.deb
 ```
 
-`.deb` paketi `/usr/bin/yangi-klaviyatura-linux`, `/usr/share/yangi-klaviyatura/data/` (`model.ykmm`, `suggestions.bin`, `lexicon.bin`), `/usr/share/yangi-klaviyatura/assets/` (tray ikonkalari va `intro.wav`/`tap.wav`), `/usr/share/applications/yangi-klaviyatura.desktop`, `udev` qoidasi va `systemd --user` xizmatini o'rnatadi.
+`.deb` paketi `/usr/bin/yangi-klaviyatura-linux`, `/usr/share/yangi-klaviyatura/data/` (`model.bin` yoki `model.ykmm`, `suggestions.bin`, `lexicon.bin`), `/usr/share/yangi-klaviyatura/assets/` (tray ikonkalari va `intro.wav`/`tap.wav`), `/usr/share/applications/yangi-klaviyatura.desktop`, `udev` qoidasi va `systemd --user` xizmatini o'rnatadi.
 
-### 3. Manba koddan o'rnatish
+Agar `input` guruhiga endi qo‘shilgan bo‘lsangiz, tizimdan chiqing va qayta kiring. Xizmat holatini `systemctl --user status yangi-klaviyatura.service` bilan tekshiring.
+
+### 3. Arxivdan o‘rnatish (x86_64)
+
+[GitHub Releases](https://github.com/kho-ja/yangi-klaviyatura/releases/latest) sahifasidan arxivni yuklab oling. Fayl turgan papkada quyidagi buyruqlarni bajaring.
+
+```bash
+tar xzf yangi-klaviyatura-0.6.0-linux-x86_64.tar.gz
+bash yangi-klaviyatura-0.6.0-linux-x86_64/install-linux.sh
+```
+
+### 4. Manba koddan o‘rnatish
 
 ```bash
 bash scripts/install-linux.sh
@@ -48,7 +61,7 @@ Skript:
 
 - **Yoqish / o'chirish:** `Ctrl + Alt + Y`
 - **Yangi alifbo / eski yozuvni almashtirish:** `Ctrl + Alt + L`
-- **Avtomatik konvertatsiya:** `o'` → `ö`, `g'` → `ğ`, `sh` → `ş`, `ch` → `ç` (tutuq belgisiz yozuvda ham model va lug'at yordamida darhol to'g'rilanadi)
+- **Avtomatik konvertatsiya:** `o'` → `ö`, `g'` → `ğ`, `sh` → `ş`, `ch` → `ç` (model va lug‘at so‘z chegarasida tutuq belgisiz yozilgan so‘zlarni ham tekshiradi)
 - **So'z takliflari:** `↑` / `↓` (tanlash), `Tab` (1-taklifni qabul qilish), `Enter` (tanlangan taklifni qabul qilish), `Esc` (yopish), sichqoncha bilan bosib tanlash. Kursor koordinatasi mavjud bo'lmagan ilovalarda pastki-markaziy gorizontal qator (`strip`) ko'rsatiladi.
 - **Ortga qaytarish (Undo):** `Backspace`
 - **Tray kartasi (popover):** Tray ikonkasini bosganda ochiladigan 6 holatli ikonka va menyu kartasi (`Klaviatura`, `Söz takliflari`, `Sozlamalar`, `Çiqiş`).
@@ -56,7 +69,7 @@ Skript:
 - **Tanishtiruv (Welcome):** Birinchi ishga tushganda avtomatik ochiladi, `Haqida` bo'limidan istalgan payt qayta ochish mumkin.
 - **Ekran indikatori (Mode OSD):** Rejim o'zgarganda 800 ms davomida ko'rinadigan yumaloq holat belgisi.
 - **Sozlamalar fayli:** `~/.config/yangi-klaviyatura/settings.txt`
-- **Ma'lumot fayllari:** `model.ykmm` (mmap model) va `suggestions.bin` (tezkor takliflar indeksi) `~/.local/share/yangi-klaviyatura/data/` (yoki `/usr/share/yangi-klaviyatura/data/`) ichida saqlanadi.
+- **Ma'lumot fayllari:** `model.bin` yoki `model.ykmm` (mmap model) va `suggestions.bin` (tezkor takliflar indeksi) `~/.local/share/yangi-klaviyatura/data/` (yoki `/usr/share/yangi-klaviyatura/data/`) ichida saqlanadi.
 - **Xizmat holati:** `systemctl --user status yangi-klaviyatura.service`
 
 ## Sinash va tekshirish (macOS va Linux)

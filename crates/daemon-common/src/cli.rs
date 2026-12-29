@@ -1,7 +1,8 @@
 //! Umumiy CLI yordamchilari (`--pasport`, `--data`, `--selftest`, model yuklash).
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
+use yangi_klaviyatura_engine::resources::{find_model_path, ResourcePaths};
 use yangi_klaviyatura_engine::Engine;
 
 use crate::action::DaemonState;
@@ -40,35 +41,15 @@ pub fn load_launch_config(args: &[String]) -> LaunchConfig {
     let debug = args.iter().any(|a| a == "--debug");
     let data_dir = resolve_data_dir(args);
 
-    let mut engine = Engine::new();
-    let model_path = resolve_model_path(&data_dir);
-    let lexicon_path = yangi_klaviyatura_engine::lexicon::find_lexicon_path(&data_dir)
-        .unwrap_or_else(|| data_dir.join("lexicon.bin"));
-    let reject_path = data_dir.join("english_reject.txt");
-    let suffix_path = ["suffixes.txt", "affixes.txt", "uz_UZ.aff"]
-        .iter()
-        .map(|n| data_dir.join(n))
-        .find(|p| p.exists())
-        .or_else(|| data_dir.parent().map(|d| d.join("data").join("uz_UZ.aff")));
-
-    let has_model = engine.load_resources(
-        &model_path,
-        &lexicon_path,
-        if reject_path.exists() {
-            Some(reject_path.as_path())
-        } else {
-            None
-        },
-        suffix_path.as_deref(),
-    );
-
+    let paths = ResourcePaths::discover(&data_dir);
+    let engine = paths.load();
     LaunchConfig {
         debug,
         data_dir,
-        model_path,
-        lexicon_path,
-        has_model,
-        engine,
+        model_path: paths.model,
+        lexicon_path: paths.lexicon,
+        has_model: engine.is_some(),
+        engine: engine.unwrap_or_default(),
     }
 }
 
@@ -154,20 +135,6 @@ pub fn init_daemon_state(platform_label: &str, toggle_hint: &str, cfg: LaunchCon
     state
 }
 
-/// Barcha platformalarda `model.bin` mavjud bo'lmasa `model.ykmm` ni tanlaydi,
-/// shunda paketlangan xotira-xaritalangan model macOS va Linux'da ham ishlaydi.
-fn resolve_model_path(data_dir: &Path) -> PathBuf {
-    let bin = data_dir.join("model.bin");
-    if bin.exists() {
-        return bin;
-    }
-    let ykmm = data_dir.join("model.ykmm");
-    if ykmm.exists() {
-        return ykmm;
-    }
-    bin
-}
-
 fn resolve_data_dir(args: &[String]) -> PathBuf {
     resolve_data_dir_from(args, default_data_candidates())
 }
@@ -181,7 +148,7 @@ fn resolve_data_dir_from(args: &[String], candidates: Vec<PathBuf>) -> PathBuf {
         return PathBuf::from(dir);
     }
     for dir in &candidates {
-        if dir.join("model.bin").exists() || dir.join("model.ykmm").exists() {
+        if find_model_path(dir).is_some() {
             return dir.clone();
         }
     }
@@ -259,9 +226,18 @@ mod tests {
 
         let chosen = resolve_data_dir_from(&[], vec![empty_dir.clone(), ykmm_dir.clone()]);
         assert_eq!(chosen, ykmm_dir);
-        assert_eq!(resolve_model_path(&ykmm_dir), ykmm_dir.join("model.ykmm"));
-        assert_eq!(resolve_model_path(&both_dir), both_dir.join("model.bin"));
-        assert_eq!(resolve_model_path(&empty_dir), empty_dir.join("model.bin"));
+        assert_eq!(
+            ResourcePaths::discover(&ykmm_dir).model,
+            ykmm_dir.join("model.ykmm")
+        );
+        assert_eq!(
+            ResourcePaths::discover(&both_dir).model,
+            both_dir.join("model.bin")
+        );
+        assert_eq!(
+            ResourcePaths::discover(&empty_dir).model,
+            empty_dir.join("model.bin")
+        );
 
         let cfg = load_launch_config(&[
             "yangi-klaviyatura".to_string(),

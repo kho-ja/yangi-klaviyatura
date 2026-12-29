@@ -8,8 +8,10 @@ fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-DEFAULT_VERSION="0.2.0"
-if [ -f "$REPO_ROOT/crates/daemon-macos/Cargo.toml" ]; then
+DEFAULT_VERSION="0.6.0"
+if [ -s "$SCRIPT_DIR/VERSION" ]; then
+    DEFAULT_VERSION="$(cat "$SCRIPT_DIR/VERSION")"
+elif [ -f "$REPO_ROOT/crates/daemon-macos/Cargo.toml" ]; then
     parsed_version="$(tr -d '\r' < "$REPO_ROOT/crates/daemon-macos/Cargo.toml" | sed -n 's/^version = "\([^"]*\)"/\1/p' | head -n 1 || true)"
     if [ -n "$parsed_version" ]; then
         DEFAULT_VERSION="$parsed_version"
@@ -29,7 +31,7 @@ USER_PLIST="$LAUNCH_AGENTS_DIR/uz.yangi-klaviyatura.user.plist"
 SYSTEM_PLIST="/Library/LaunchAgents/uz.yangi-klaviyatura.plist"
 UID_NUM="$(id -u)"
 
-DATA_URL="${YANGI_DATA_URL:-https://github.com/kho-ja/yangi-klaviyatura/releases/download/v${VERSION}/yangi-klaviyatura-data-${VERSION}.tar.gz}"
+DATA_URL="${YANGI_DATA_URL:-https://github.com/kho-ja/yangi-klaviyatura/releases/download/v0.2.0/yangi-klaviyatura-data-0.2.0.tar.gz}"
 
 mkdir -p "$APP/Contents/MacOS" "$DATA_DST" "$LOG_DIR" "$LAUNCH_AGENTS_DIR"
 
@@ -48,6 +50,7 @@ fi
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 STAGE_DATA="$WORK/data"
+bundled_data=0
 mkdir -p "$STAGE_DATA"
 
 copy_data_source() {
@@ -64,6 +67,7 @@ if [ -n "${YANGI_KLAVIYATURA_DATA:-}" ] && { [ -f "$YANGI_KLAVIYATURA_DATA/model
     echo "Staged data from YANGI_KLAVIYATURA_DATA=$YANGI_KLAVIYATURA_DATA"
 elif [ -f "$SCRIPT_DIR/data/model.ykmm" ] || [ -f "$SCRIPT_DIR/data/model.bin" ]; then
     copy_data_source "$SCRIPT_DIR/data"
+    bundled_data=1
     echo "Staged data from $SCRIPT_DIR/data"
 elif [ -f "$REPO_ROOT/target/release/data/model.ykmm" ] || [ -f "$REPO_ROOT/target/release/data/model.bin" ]; then
     copy_data_source "$REPO_ROOT/target/release/data"
@@ -83,14 +87,14 @@ else
 fi
 
 # Build mapped model and suggestions if only model.bin / lexicon.bin are present.
-if [ ! -f "$STAGE_DATA/model.ykmm" ] && [ -f "$STAGE_DATA/model.bin" ]; then
+if [ ! -f "$STAGE_DATA/model.ykmm" ] && [ -f "$STAGE_DATA/model.bin" ] && [ -f "$REPO_ROOT/Cargo.toml" ]; then
     echo "Building model.ykmm from model.bin..."
     cargo run --locked --release --manifest-path "$REPO_ROOT/Cargo.toml" \
         -p yangi-klaviyatura-engine --bin build_mapped -- \
         "$STAGE_DATA/model.bin" "$STAGE_DATA/model.ykmm"
 fi
 
-if [ ! -f "$STAGE_DATA/suggestions.bin" ] && [ -f "$STAGE_DATA/lexicon.bin" ]; then
+if [ ! -f "$STAGE_DATA/suggestions.bin" ] && [ -f "$STAGE_DATA/lexicon.bin" ] && [ -f "$REPO_ROOT/Cargo.toml" ]; then
     echo "Building suggestions.bin from lexicon.bin..."
     cargo run --locked --release --manifest-path "$REPO_ROOT/Cargo.toml" \
         -p yangi-klaviyatura-engine --bin build_suggestions -- \
@@ -98,13 +102,31 @@ if [ ! -f "$STAGE_DATA/suggestions.bin" ] && [ -f "$STAGE_DATA/lexicon.bin" ]; t
 fi
 
 # Atomically move runtime files into the bundle (preserves mmap safety).
-for name in model.ykmm suggestions.bin lexicon.bin english_reject.txt uz_UZ.aff; do
+for name in model.ykmm model.bin suggestions.bin lexicon.bin english_reject.txt uz_UZ.aff; do
     if [ -f "$STAGE_DATA/$name" ]; then
         tmp_data="$(mktemp "$DATA_DST/.${name}.XXXXXXXX")"
         cp "$STAGE_DATA/$name" "$tmp_data"
         mv -f "$tmp_data" "$DATA_DST/$name"
     fi
 done
+
+# Do not leave a previous binary model ahead of the newly installed mapped one.
+if [ -f "$STAGE_DATA/model.ykmm" ] && [ ! -f "$STAGE_DATA/model.bin" ] && [ -f "$DATA_DST/model.bin" ]; then
+    mv -f "$DATA_DST/model.bin" "$WORK/old-model.bin"
+fi
+# Legacy suffix lists take precedence over the archive's dictionary.
+if [ "$bundled_data" = 1 ] && [ -f "$STAGE_DATA/uz_UZ.aff" ]; then
+    for name in suffixes.txt affixes.txt; do
+        if [ -f "$DATA_DST/$name" ]; then
+            mv -f "$DATA_DST/$name" "$WORK/old-$name"
+        fi
+    done
+fi
+
+# A replacement dictionary must never use the previous suggestion index.
+if [ -f "$STAGE_DATA/lexicon.bin" ] && [ ! -f "$STAGE_DATA/suggestions.bin" ] && [ -f "$DATA_DST/suggestions.bin" ]; then
+    mv -f "$DATA_DST/suggestions.bin" "$WORK/old-suggestions.bin"
+fi
 
 # 3. Install binary, app icon, and Info.plist
 bin_tmp="$(mktemp "$APP/Contents/MacOS/.yk.XXXXXXXX")"
@@ -184,10 +206,8 @@ fi
 echo "Selftest passed: model loaded and conversion verified."
 
 # 6. Single LaunchAgent hygiene (preserve existing NSUserDefaults / settings.txt, never reset TCC)
-if [ -f "$SYSTEM_PLIST" ]; then
-    if [ "${YANGI_SKIP_LAUNCHCTL:-0}" != "1" ]; then
-        launchctl bootout "gui/$UID_NUM" "$SYSTEM_PLIST" 2>/dev/null || launchctl unload "$SYSTEM_PLIST" 2>/dev/null || true
-    fi
+if [ "${YANGI_SKIP_LAUNCHCTL:-0}" != "1" ] && [ -f "$SYSTEM_PLIST" ]; then
+    launchctl bootout "gui/$UID_NUM" "$SYSTEM_PLIST" 2>/dev/null || launchctl unload "$SYSTEM_PLIST" 2>/dev/null || true
     if [ -w "$(dirname "$SYSTEM_PLIST")" ]; then
         rm -f "$SYSTEM_PLIST"
         echo "Removed conflicting system-wide LaunchAgent at $SYSTEM_PLIST."

@@ -115,11 +115,7 @@ extern "C" {
     fn yk_toggle(index: i32);
     #[allow(dead_code)]
     fn yk_show_indicator(kind: i32);
-    fn yk_show_suggestions(
-        words: *const *const std::ffi::c_char,
-        count: usize,
-        selected: i32,
-    );
+    fn yk_show_suggestions(words: *const *const std::ffi::c_char, count: usize, selected: i32);
 }
 
 static ACTIVE_CTX: AtomicPtr<TapContext> = AtomicPtr::new(std::ptr::null_mut());
@@ -213,7 +209,18 @@ pub extern "C" fn yk_accept_suggestion(index: i32) {
         let Ok(mut st) = ctx.state.try_lock() else {
             return;
         };
-        let out = st.desktop.accept_visible(idx);
+        // SAFETY: AppKit asosiy oqimida AX keshini yangilab, aynan ko‘rsatilgan
+        // takliflar hali ham shu maydonga tegishli ekanini tekshiramiz.
+        let scope = unsafe {
+            yk_invalidate_scope();
+            let scope = yk_scope();
+            if yk_popup_visible() {
+                scope
+            } else {
+                0
+            }
+        };
+        let out = st.desktop.accept_visible(scope, idx);
         st.pending_since = None;
         hide_suggestions();
         out
@@ -254,10 +261,7 @@ pub extern "C" fn yk_set_auto_capitalize(enabled: bool) {
 /// # Safety
 /// `out` kamida `len` bayt yoziladigan xotira bo‘lishi shart.
 #[no_mangle]
-pub unsafe extern "C" fn yk_fallback_keys_summary(
-    out: *mut std::ffi::c_char,
-    len: usize,
-) -> usize {
+pub unsafe extern "C" fn yk_fallback_keys_summary(out: *mut std::ffi::c_char, len: usize) -> usize {
     if out.is_null() || len == 0 {
         return 0;
     }
@@ -430,9 +434,8 @@ extern "C" fn event_callback(
     let Ok(mut st) = ctx.state.try_lock() else {
         return event;
     };
-    let ch = read_unicode_char(event);
     if ctrl && alt && !shift {
-        if let Some(toggle_idx) = shortcut_toggle_index(keycode, ch) {
+        if let Some(toggle_idx) = shortcut_toggle_index(keycode, read_unicode_char(event)) {
             st.desktop.reset();
             st.pending_since = None;
             // SAFETY: 8 — kCGKeyboardEventAutorepeat, menyu indeksi 0 yoki 1.
@@ -443,6 +446,10 @@ extern "C" fn event_callback(
             }
             return std::ptr::null_mut();
         }
+    }
+    if refresh_before_accept(keycode, !st.desktop.visible_page().0.is_empty()) {
+        // SAFETY: Taklifni qabul qilishdan avval faol maydonni AppKit oqimida qayta tekshiramiz.
+        unsafe { yk_invalidate_scope() };
     }
     // SAFETY: Tap va AppKit bitta asosiy oqimda ishlaydi.
     let scope = unsafe { yk_scope() };
@@ -466,6 +473,7 @@ extern "C" fn event_callback(
         st.desktop.dismiss_suggestions();
         st.pending_since = None;
     }
+    let ch = read_unicode_char(event);
     let key_event = KeyEvent {
         vk: key_event_vk(keycode, ch),
         down: true,
@@ -511,10 +519,17 @@ extern "C" fn event_callback(
     }
 }
 
+fn refresh_before_accept(keycode: u16, has_suggestions: bool) -> bool {
+    has_suggestions && matches!(keycode, 36 | 48 | 76)
+}
+
 /// Tab, Return/Enter va kursor/sahifa tugmalari fokusni boshqa maydonga (masalan, parol maydoniga)
 /// o‘tkazishi mumkinligi sababli AX keshini tozalash zarurligini bildiradi.
 fn invalidates_scope_on_key(keycode: u16) -> bool {
-    matches!(keycode, 36 | 48 | 76 | 115 | 116 | 117 | 119 | 121 | 123..=126)
+    matches!(
+        keycode,
+        36 | 48 | 76 | 115 | 116 | 117 | 119 | 121 | 123..=126
+    )
 }
 
 /// Taklif oynasi hali `dispatch_async` da chizilib ulgurmagan bo‘lsa, tezkor Tab/Down bosilishini
@@ -642,6 +657,17 @@ mod tests {
         assert_eq!(filter_unicode_char(&[0x7F]), None);
         assert_eq!(filter_unicode_char(&['a' as u16, 'b' as u16]), None);
         assert_eq!(filter_unicode_char(&[0xD800]), None);
+    }
+
+    #[test]
+    fn only_potential_accepts_force_an_extra_focus_check() {
+        for code in [36, 48, 76] {
+            assert!(refresh_before_accept(code, true));
+            assert!(!refresh_before_accept(code, false));
+        }
+        for code in [0, 51, 53, 125, 126] {
+            assert!(!refresh_before_accept(code, true));
+        }
     }
 
     #[test]
