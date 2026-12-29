@@ -132,7 +132,7 @@ Version: ${VERSION}
 Section: utils
 Priority: optional
 Architecture: ${ARCH}
-Depends: libfontconfig1, python3, python3-gi, python3-gi-cairo, gir1.2-gtk-3.0, gir1.2-atspi-2.0, at-spi2-core
+Depends: libc6 (>= 2.35), libfontconfig1, python3, python3-gi, python3-gi-cairo, gir1.2-gtk-3.0, gir1.2-atspi-2.0, at-spi2-core
 Recommends: pipewire-bin | pulseaudio-utils | alsa-utils
 Installed-Size: ${INSTALLED_SIZE}
 Maintainer: kho-ja <https://github.com/kho-ja/yangi-klaviyatura>

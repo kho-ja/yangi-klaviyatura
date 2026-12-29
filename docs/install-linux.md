@@ -2,6 +2,8 @@
 
 Linux daemon to'g'ridan-to'g'ri kernel `evdev` + `uinput` darajasida ishlaydi — shuning uchun **Wayland** (GNOME, KDE, Sway, Hyprland) va **X11** da bir xil ishlaydi.
 
+Tayyor `.deb` va `.tar.gz` paketlari uchun x86-64 protsessor va glibc 2.35 yoki undan yangi versiya kerak. Versiyani `getconf GNU_LIBC_VERSION` orqali tekshiring.
+
 ## Tezkor o'rnatish
 
 ### 1. Bir qatorli o'rnatuvchi (`get.sh`)

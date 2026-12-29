@@ -133,7 +133,8 @@ jobs:
     needs: version
     env:
       RC_VERSION: ${{ needs.version.outputs.number }}
-    runs-on: ubuntu-latest
+    # Keep both Linux packages compatible with glibc 2.35.
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
