@@ -41,7 +41,7 @@ if [ -n "${YANGI_MACOS_BIN:-}" ] && [ -f "$YANGI_MACOS_BIN" ]; then
 elif [ -f "$SCRIPT_DIR/yangi-klaviyatura-macos" ]; then
     binary="$SCRIPT_DIR/yangi-klaviyatura-macos"
 else
-    echo "Building yangi-klaviyatura-macos (release)..."
+    echo "Yangi Klaviyatura (macos) yiğilmoqda…"
     cargo build --release --manifest-path "$REPO_ROOT/Cargo.toml" -p yangi-klaviyatura-macos
     binary="$REPO_ROOT/target/release/yangi-klaviyatura-macos"
 fi
@@ -64,38 +64,38 @@ copy_data_source() {
 
 if [ -n "${YANGI_KLAVIYATURA_DATA:-}" ] && { [ -f "$YANGI_KLAVIYATURA_DATA/model.ykmm" ] || [ -f "$YANGI_KLAVIYATURA_DATA/model.bin" ]; }; then
     copy_data_source "$YANGI_KLAVIYATURA_DATA"
-    echo "Staged data from YANGI_KLAVIYATURA_DATA=$YANGI_KLAVIYATURA_DATA"
+    echo "Ma’lumotlar tayyorlandi — YANGI_KLAVIYATURA_DATA=$YANGI_KLAVIYATURA_DATA"
 elif [ -f "$SCRIPT_DIR/data/model.ykmm" ] || [ -f "$SCRIPT_DIR/data/model.bin" ]; then
     copy_data_source "$SCRIPT_DIR/data"
     bundled_data=1
-    echo "Staged data from $SCRIPT_DIR/data"
+    echo "Ma’lumotlar tayyorlandi — $SCRIPT_DIR/data"
 elif [ -f "$REPO_ROOT/target/release/data/model.ykmm" ] || [ -f "$REPO_ROOT/target/release/data/model.bin" ]; then
     copy_data_source "$REPO_ROOT/target/release/data"
-    echo "Staged data from $REPO_ROOT/target/release/data"
+    echo "Ma’lumotlar tayyorlandi — $REPO_ROOT/target/release/data"
 elif [ -f "$DATA_DST/model.ykmm" ] || [ -f "$DATA_DST/model.bin" ]; then
     copy_data_source "$DATA_DST"
-    echo "Reusing existing data from $DATA_DST"
+    echo "Mavjud ma’lumotlar işlatiladi — $DATA_DST"
 else
-    echo "Downloading model + lexicon data bundle..."
+    echo "Model va luğat yuklanmoqda..."
     tmp_tar="$WORK/data.tar.gz"
     if curl -fSL "$DATA_URL" -o "$tmp_tar"; then
         tar -xzf "$tmp_tar" -C "$STAGE_DATA"
-        echo "Downloaded data bundle."
+        echo "Model va luğat yuklandi."
     else
-        echo "Warning: could not download data bundle from $DATA_URL" >&2
+        echo "Ma’lumotlarni yuklab bölmadi — $DATA_URL" >&2
     fi
 fi
 
 # Build mapped model and suggestions if only model.bin / lexicon.bin are present.
 if [ ! -f "$STAGE_DATA/model.ykmm" ] && [ -f "$STAGE_DATA/model.bin" ] && [ -f "$REPO_ROOT/Cargo.toml" ]; then
-    echo "Building model.ykmm from model.bin..."
+    echo "model.bin asosida model.ykmm yaratilmoqda…"
     cargo run --locked --release --manifest-path "$REPO_ROOT/Cargo.toml" \
         -p yangi-klaviyatura-engine --bin build_mapped -- \
         "$STAGE_DATA/model.bin" "$STAGE_DATA/model.ykmm"
 fi
 
 if [ ! -f "$STAGE_DATA/suggestions.bin" ] && [ -f "$STAGE_DATA/lexicon.bin" ] && [ -f "$REPO_ROOT/Cargo.toml" ]; then
-    echo "Building suggestions.bin from lexicon.bin..."
+    echo "lexicon.bin asosida suggestions.bin yaratilmoqda…"
     cargo run --locked --release --manifest-path "$REPO_ROOT/Cargo.toml" \
         -p yangi-klaviyatura-engine --bin build_suggestions -- \
         "$STAGE_DATA"
@@ -142,7 +142,7 @@ fi
 if [ -n "$ICON_SRC" ]; then
     cp -f "$ICON_SRC" "$RES_DIR/YangiKlaviyatura.icns"
 else
-    echo "Warning: YangiKlaviyatura.icns not found; app bundle will use default icon." >&2
+    echo "YangiKlaviyatura.icns topilmadi. Standart belgi işlatiladi." >&2
 fi
 
 cat > "$APP/Contents/Info.plist" <<EOF
@@ -185,14 +185,14 @@ if [ -z "$SIGN_IDENTITY" ]; then
 fi
 
 if [ -n "$SIGN_IDENTITY" ]; then
-    echo "Signing app bundle with identity: $SIGN_IDENTITY"
+    echo "Ilova imzolanmoqda — $SIGN_IDENTITY"
     if ! codesign --force --deep --options runtime --identifier uz.yangi-klaviyatura --sign "$SIGN_IDENTITY" "$APP" 2>/dev/null; then
         codesign --force --deep --identifier uz.yangi-klaviyatura --sign "$SIGN_IDENTITY" "$APP"
     fi
 else
-    echo "Signing app bundle with ad-hoc signature..."
+    echo "Ilovaga vaqtinça imzo qöyilmoqda…"
     codesign --force --deep --identifier uz.yangi-klaviyatura --sign - "$APP"
-    echo "Tip: Create a self-signed Code Signing certificate named \"Yangi Klaviyatura Local\" in Keychain Access (Certificate Assistant -> Create a Certificate) so macOS preserves Accessibility permission across rebuilds."
+    echo "Har safar qayta yiğganda Accessibility ruxsatini saqlaş uçun Keychain Access orqali Yangi Klaviyatura Local nomli Code Signing sertifikatini yarating."
 fi
 
 codesign --verify --deep --strict "$APP"
@@ -200,20 +200,20 @@ codesign --verify --deep --strict "$APP"
 # 5. Self-test the signed app bundle
 result="$("$BIN_DST" --selftest "G'isht o'zbekcha ")"
 if [[ "$result" != *"model: yuklangan"* || "$result" != *"Ğişt özbekça"* ]]; then
-    echo "Desktop selftest failed: $result" >&2
+    echo "Ilova sinovida xato — $result" >&2
     exit 1
 fi
-echo "Selftest passed: model loaded and conversion verified."
+echo "Model yuklandi. Yozuvni ögiriş sinovdan ötdi."
 
 # 6. Single LaunchAgent hygiene (preserve existing NSUserDefaults / settings.txt, never reset TCC)
 if [ "${YANGI_SKIP_LAUNCHCTL:-0}" != "1" ] && [ -f "$SYSTEM_PLIST" ]; then
     launchctl bootout "gui/$UID_NUM" "$SYSTEM_PLIST" 2>/dev/null || launchctl unload "$SYSTEM_PLIST" 2>/dev/null || true
     if [ -w "$(dirname "$SYSTEM_PLIST")" ]; then
         rm -f "$SYSTEM_PLIST"
-        echo "Removed conflicting system-wide LaunchAgent at $SYSTEM_PLIST."
+        echo "Avvalgi LaunchAgent öçirildi — $SYSTEM_PLIST."
     else
-        echo "Warning: system-wide LaunchAgent exists at $SYSTEM_PLIST (unloaded for this session, but will reload on next login)." >&2
-        echo "Remove it permanently to avoid duplicate instances:" >&2
+        echo "Tizimga keyingi kirişda $SYSTEM_PLIST yana işga tuşadi." >&2
+        echo "Ikki nusxa işga tuşmasligi uçun eski LaunchAgent’ni öçiring." >&2
         echo "  sudo launchctl bootout gui/$UID_NUM $SYSTEM_PLIST 2>/dev/null || true && sudo rm -f $SYSTEM_PLIST" >&2
     fi
 fi
@@ -258,11 +258,11 @@ if [ "${YANGI_SKIP_LAUNCHCTL:-0}" != "1" ]; then
 fi
 
 echo ""
-echo "Installed Yangi O'zbek Klaviaturasi ($VERSION) to:"
+echo "Yangi Klaviyatura ($VERSION) örnatildi."
 echo "  $APP"
 echo "LaunchAgent:"
 echo "  $USER_PLIST"
-echo "Next step (first install only): grant Accessibility permission in:"
-echo "  System Settings -> Privacy & Security -> Accessibility -> add:"
+echo "Birinçi marta örnatgan bölsangiz, quyidagi ilovaga ruxsat bering."
+echo "  System Settings -> Privacy & Security -> Accessibility → +"
 echo "  $APP"
-echo "Toggle on/off anytime with: Ctrl+Option+Y (switch script: Ctrl+Option+L)"
+echo "Ctrl+Option+Y — yoqiş yoki öçiriş. Ctrl+Option+L — yozuvni almaştiriş."
