@@ -2,13 +2,13 @@
 
 **Özbekça yozing. Odatdagidek.**
 
+https://github.com/user-attachments/assets/102a587f-acc0-469e-a5f9-ab5a517c3722
+
+[Videoni yuklab oliş · 1:12](https://github.com/kho-ja/yangi-klaviyatura/releases/download/v0.6.0/birinchi-soz.mp4) · [Özbekça subtitrlar](https://github.com/kho-ja/yangi-klaviyatura/releases/download/v0.6.0/birinchi-soz.uz.srt)
+
 `Do'stim, bugun choyxonada uchrashamizmi?` deb yozing.
 
 **Döstim, bugun çoyxonada uçraşamizmi?**
-
-[![Birinçi söz — videoni köring](docs/assets/birinchi-soz.jpg)](https://github.com/kho-ja/yangi-klaviyatura/releases/download/v0.6.0/birinchi-soz.mp4)
-
-[▶ Birinçi söz · 1:12](https://github.com/kho-ja/yangi-klaviyatura/releases/download/v0.6.0/birinchi-soz.mp4) · [Özbekça subtitrlar](https://github.com/kho-ja/yangi-klaviyatura/releases/download/v0.6.0/birinchi-soz.uz.srt)
 
 ## Örnatiş
 
