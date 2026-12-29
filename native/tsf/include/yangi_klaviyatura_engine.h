@@ -5,6 +5,7 @@
 #include <cstdint>
 
 extern "C" {
+std::uint8_t yangi_engine_has_model(const std::uint16_t* dir_utf16, std::size_t dir_len);
 void yangi_engine_init_data_dir(const std::uint16_t* dir_utf16, std::size_t dir_len);
 std::uint8_t yangi_engine_init_data_dir_sync(const std::uint16_t* dir_utf16, std::size_t dir_len);
 std::uint8_t yangi_engine_is_word_char(std::uint16_t ch);

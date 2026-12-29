@@ -12,27 +12,28 @@
 
 use std::path::{Path, PathBuf};
 
+use yangi_klaviyatura_engine::resources::ResourcePaths;
 use yangi_klaviyatura_engine::Engine;
 
-/// Resurs papkasini topadi: env → `target/release/data` (repo ildizidan).
-fn data_dir() -> Option<PathBuf> {
-    if let Ok(dir) = std::env::var("YANGI_KLAVIYATURA_DATA") {
-        let path = PathBuf::from(dir);
-        return path.join("model.bin").exists().then_some(path);
+/// Resurslar yo'q bo'lsa sinovni o'tkazib yuboramiz, buzilgan bo'lsa xatoni ko'rsatamiz.
+fn test_engine() -> Option<(Engine, PathBuf)> {
+    let dir = std::env::var_os("YANGI_KLAVIYATURA_DATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/release/data"));
+    let paths = ResourcePaths::discover(&dir);
+    if !paths.model.is_file() {
+        eprintln!("o'tkazib yuborildi: model topilmadi ({})", dir.display());
+        return None;
     }
-    let candidate = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..")
-        .join("target")
-        .join("release")
-        .join("data");
-    candidate.join("model.bin").exists().then_some(candidate)
+    let engine = paths
+        .load()
+        .unwrap_or_else(|| panic!("resurslar yuklanmadi: {}", dir.display()));
+    Some((engine, dir))
 }
 
 #[test]
 fn quality_bar_98_percent() {
-    let Some(dir) = data_dir() else {
-        eprintln!("o'tkazib yuborildi: resurs papkasi topilmadi (target/release/data)");
+    let Some((mut engine, _)) = test_engine() else {
         return;
     };
     let cases_path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -40,23 +41,6 @@ fn quality_bar_98_percent() {
         .join("eval-quality.tsv");
     let text = std::fs::read_to_string(&cases_path)
         .unwrap_or_else(|e| panic!("{}: {e}", cases_path.display()));
-
-    let suffix_path = ["suffixes.txt", "uz_UZ.aff"]
-        .iter()
-        .map(|name| dir.join(name))
-        .find(|p| p.exists());
-
-    let mut engine = Engine::new();
-    assert!(
-        engine.load_resources(
-            &dir.join("model.bin"),
-            &dir.join("lexicon.txt"),
-            Some(&dir.join("english_reject.txt")),
-            suffix_path.as_deref(),
-        ),
-        "resurslar yuklanmadi: {}",
-        dir.display()
-    );
 
     let mut total = 0usize;
     let mut correct = 0usize;
@@ -106,14 +90,9 @@ fn quality_bar_98_percent() {
 /// T11: ixtiyoriy rejim yoqilganda ham alohida oltin misollar o'lchanadi.
 #[test]
 fn auto_capitalize_quality() {
-    let Some(dir) = data_dir() else { return };
-    let suffix_path = ["suffixes.txt", "uz_UZ.aff"]
-        .iter().map(|name| dir.join(name)).find(|p| p.exists());
-    let mut engine = Engine::new();
-    assert!(engine.load_resources(
-        &dir.join("model.bin"), &dir.join("lexicon.txt"),
-        Some(&dir.join("english_reject.txt")), suffix_path.as_deref(),
-    ));
+    let Some((mut engine, _)) = test_engine() else {
+        return;
+    };
     engine.set_auto_capitalize(true);
 
     let cases = [
@@ -135,18 +114,9 @@ fn auto_capitalize_quality() {
 /// va apostrofli `o'clock` / `yo'l` xatti-harakati.
 #[test]
 fn english_revert_quality() {
-    let Some(dir) = data_dir() else { return };
-    let suffix_path = ["suffixes.txt", "uz_UZ.aff"]
-        .iter()
-        .map(|name| dir.join(name))
-        .find(|p| p.exists());
-    let mut engine = Engine::new();
-    assert!(engine.load_resources(
-        &dir.join("model.bin"),
-        &dir.join("lexicon.txt"),
-        Some(&dir.join("english_reject.txt")),
-        suffix_path.as_deref(),
-    ));
+    let Some((mut engine, dir)) = test_engine() else {
+        return;
+    };
 
     // Apostrofli inglizcha va o'zbekcha misollar.
     for (input, expected) in [

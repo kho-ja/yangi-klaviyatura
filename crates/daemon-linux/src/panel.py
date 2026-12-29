@@ -22,8 +22,6 @@ from typing import Any, Callable, Mapping, Optional, Sequence
 
 TRAY_WIDTH = 306
 TRAY_HEIGHT = 266
-SETTINGS_WIDTH = 660
-SETTINGS_HEIGHT = 396
 JOURNEY_WIDTH = 800
 JOURNEY_HEIGHT = 520
 
@@ -91,7 +89,7 @@ DEFAULT_STATE: dict[str, Any] = {
     "has_model": True,
     "has_dict": True,
     "error": False,
-    "version": "0.2.0",
+    "version": "0.6.0",
     "fallback": "",
     "exceptions": [],
 }
@@ -399,63 +397,27 @@ def hit_tray(x: float, y: float) -> int:
     return -1
 
 
-def hit_settings(tab: int, x: float, y: float, app_count: int = 0) -> int:
-    """5-bo'limli Sozlamalar oynasida (`660x396`) hit-test bajaradi.
+def settings_targets(
+    pages: list[list[list[int]]], tab: int, app_count: int, state: Mapping[str, Any]
+) -> list[list[int]]:
+    """Rust bergan tartibni saqlab, mavjud bo‘lmagan qatorlarni chetga oladi."""
+    items = pages[tab]
+    if tab == 1:
+        return [
+            item for item in items
+            if (item[0] != 0 or state.get("has_dict", True))
+            and (item[0] != 1 or state.get("has_model", True))
+        ]
+    if tab == 2:
+        return [item for item in items if item[0] >= 7 or item[0] < app_count]
+    return items
 
-    Qaytaradi:
-    - `10..14`: yon panel bo'limlari (`Umumiy`..`Haqida`)
-    - `7..9`: `Ilovalar` pastki tugmalari (`7=Refresh, 8=Prev, 9=Next`)
-    - `0..3`: joriy bo'limdagi interaktiv qator indeksi
-    - `-1`: bo'sh joy yoki interaktiv bo'lmagan qator
-    """
-    if tab == 2 and 326 <= y < 374 and 208 <= x < 630:
-        if x < 418:
-            return 7
-        if x < 521:
-            return 8
-        return 9
 
-    if 12 <= x < 174 and 83 <= y < 313 and (y - 83) % 46 < 40:
-        return 10 + int((y - 83) // 46)
-
-    if not (194 <= x < 644):
-        return -1
-
-    if tab == 0:
-        if 76 <= y < 76 + 4 * 60:
-            return int((y - 76) // 60)
-    elif tab == 1:
-        # 4-qator ("Zaxira tugmalar") faqat ma'lumot — bosilmaydi.
-        if 76 <= y < 76 + 3 * 60:
-            return int((y - 76) // 60)
-    elif tab == 2:
-        n = min(3, max(0, app_count))
-        if n > 0 and 76 <= y < 76 + n * 72:
-            return int((y - 76) // 72)
-    elif tab == 3:
-        # Maxfiylik — faqat ma'lumot.
-        return -1
-    elif tab == 4:
-        # Haqida — faqat 2-qator ("Taniştiruvni qayta oçiş ›") interaktiv.
-        if 76 + 2 * 72 <= y < 76 + 3 * 72:
-            return 2
-
+def hit_settings(items: list[list[int]], x: float, y: float) -> int:
+    for target, left, top, width, height in items:
+        if left <= x < left + width and top <= y < top + height:
+            return target
     return -1
-
-
-def settings_focus_targets(tab: int, app_count: int = 0) -> list[int]:
-    """Sozlamalar oynasi klaviatura navigatsiyasi uchun fokus nishonlari ro'yxati."""
-    targets = [10, 11, 12, 13, 14]
-    if tab == 0:
-        targets.extend([0, 1, 2, 3])
-    elif tab == 1:
-        targets.extend([0, 1, 2])
-    elif tab == 2:
-        targets.extend(range(min(3, max(0, app_count))))
-        targets.extend([7, 8, 9])
-    elif tab == 4:
-        targets.append(2)
-    return targets
 
 
 def hit_journey(page: int, x: float, y: float, old: bool = False) -> Optional[tuple[str, Any]]:
@@ -698,7 +660,7 @@ def _read_exact(stream: Any, size: int) -> Optional[bytes]:
     return b"".join(chunks)
 
 
-def run_gtk_panel(exe_path: str) -> None:
+def run_gtk_panel(exe_path: str, settings_layout: str) -> None:
     """GTK3 + AT-SPI panel yordamchisining asosiy ishchi sikli."""
     import cairo
     import gi
@@ -783,6 +745,12 @@ def run_gtk_panel(exe_path: str) -> None:
             return GdkPixbuf.Pixbuf.new_from_file(path)
         except Exception:
             return None
+
+    app_icon = load_icon_pixbuf("tray-active")
+    if app_icon is not None:
+        Gtk.Window.set_default_icon(app_icon)
+    else:
+        Gtk.Window.set_default_icon_name("yangi-klaviyatura")
 
     def get_pointer_and_workarea() -> tuple[tuple[int, int], tuple[int, int, int, int]]:
         display = Gdk.Display.get_default()
@@ -1113,13 +1081,14 @@ def run_gtk_panel(exe_path: str) -> None:
     # ------------------------------------------------------------------
     # 2. 5-bo'limli Sozlamalar oynasi (660x396)
     # ------------------------------------------------------------------
+    settings_width, settings_height, settings_pages = json.loads(settings_layout)
     settings_win = Gtk.Window(title="Yangi Klaviyatura · Sozlamalar")
     settings_win.set_resizable(False)
-    settings_win.set_default_size(SETTINGS_WIDTH, SETTINGS_HEIGHT)
+    settings_win.set_default_size(settings_width, settings_height)
     settings_win.connect("delete-event", settings_win.hide_on_delete)
 
     settings_area = Gtk.EventBox()
-    settings_area.set_size_request(SETTINGS_WIDTH, SETTINGS_HEIGHT)
+    settings_area.set_size_request(settings_width, settings_height)
     settings_area.add_events(
         Gdk.EventMask.POINTER_MOTION_MASK
         | Gdk.EventMask.LEAVE_NOTIFY_MASK
@@ -1173,9 +1142,12 @@ def run_gtk_panel(exe_path: str) -> None:
         settings_win.present()
         render_settings()
 
+    def current_targets() -> list[list[int]]:
+        return settings_targets(settings_pages, settings_tab, len(current_page_apps), state)
+
     def activate_settings_target(target: int) -> None:
         nonlocal settings_tab, settings_hover, apps_page
-        if target < 0:
+        if not any(item[0] == target for item in current_targets()):
             return
         if 10 <= target <= 14:
             settings_tab = target - 10
@@ -1206,7 +1178,7 @@ def run_gtk_panel(exe_path: str) -> None:
 
     def on_settings_motion(_widget: Any, event: Any) -> bool:
         nonlocal settings_hover
-        nxt = hit_settings(settings_tab, event.x, event.y, app_count=len(current_page_apps))
+        nxt = hit_settings(current_targets(), event.x, event.y)
         if nxt != settings_hover:
             settings_hover = nxt
             render_settings()
@@ -1222,7 +1194,7 @@ def run_gtk_panel(exe_path: str) -> None:
     def on_settings_release(_widget: Any, event: Any) -> bool:
         if event.button != 1:
             return False
-        target = hit_settings(settings_tab, event.x, event.y, app_count=len(current_page_apps))
+        target = hit_settings(current_targets(), event.x, event.y)
         if target >= 0:
             activate_settings_target(target)
         return True
@@ -1262,7 +1234,7 @@ def run_gtk_panel(exe_path: str) -> None:
             render_settings()
             return True
         if kv in (Gdk.KEY_Up, Gdk.KEY_Down, Gdk.KEY_Tab, Gdk.KEY_ISO_Left_Tab):
-            targets = settings_focus_targets(settings_tab, app_count=len(current_page_apps))
+            targets = [item[0] for item in current_targets()]
             backwards = kv in (Gdk.KEY_Up, Gdk.KEY_ISO_Left_Tab) or (
                 kv == Gdk.KEY_Tab and bool(event.state & Gdk.ModifierType.SHIFT_MASK)
             )
@@ -1588,7 +1560,7 @@ def run_gtk_panel(exe_path: str) -> None:
             return False
         idx = hit_popup(event.x, event.y, len(popup_meta["words"]), bool(popup_meta["strip"]))
         if idx >= 0:
-            send(f"accept {idx}")
+            send(f"accept {popup_meta['rev']} {idx}")
         return True
 
     popup_win.connect("button-press-event", on_popup_click)
@@ -1605,9 +1577,6 @@ def run_gtk_panel(exe_path: str) -> None:
         caret = get_caret_rect(focus_obj)
         _, workarea = get_pointer_and_workarea()
         px, py, strip, width, height = place_popup(caret, workarea, len(words))
-        popup_meta["words"] = words
-        popup_meta["strip"] = strip
-        popup_meta["rev"] = rev
 
         scale = min(4, max(1, popup_win.get_scale_factor()))
         cmd = format_desktop_frame_cmd(
@@ -1619,8 +1588,10 @@ def run_gtk_panel(exe_path: str) -> None:
         )
 
         def on_surf(surf: Any, _w: int, _h: int) -> None:
-            if popup_meta["rev"] != rev or not popup_meta["words"]:
+            if surf is None:
+                hide_popup()
                 return
+            popup_meta.update(words=words, strip=strip, rev=rev)
             popup_surface[0] = surf
             popup_win.set_size_request(width, height)
             popup_win.resize(width, height)
@@ -1638,9 +1609,13 @@ def run_gtk_panel(exe_path: str) -> None:
     def on_focus_changed(event: Any, *_args: Any) -> None:
         nonlocal focus_obj, active_app_name
         if not event.detail1:
+            if focus_obj is not None and event.source == focus_obj:
+                focus_obj = None
+                hide_popup()
+                send("focus 0 0")
             return
         editable, password, app_id = inspect_focus(event.source)
-        focus_obj = event.source if editable else None
+        focus_obj = event.source if editable and not password else None
         if app_id:
             active_app_name = app_id
         msg = f"focus {1 if editable else 0} {1 if password else 0}"
@@ -1707,7 +1682,7 @@ def run_gtk_panel(exe_path: str) -> None:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 2:
-        sys.stderr.write("Foydalanish: panel.py <yangi-klaviyatura-linux-exe>\n")
+    if len(sys.argv) < 3:
+        sys.stderr.write("Foydalanish: panel.py <yangi-klaviyatura-linux-exe> <settings-layout>\n")
         sys.exit(2)
-    run_gtk_panel(sys.argv[1])
+    run_gtk_panel(sys.argv[1], sys.argv[2])

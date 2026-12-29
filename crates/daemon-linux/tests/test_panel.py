@@ -284,29 +284,21 @@ class TestHitTesting(unittest.TestCase):
         self.assertEqual(panel.hit_tray(2, 100), -1)
 
     def test_hit_settings(self) -> None:
-        # 5 sidebar tabs -> 10..14
-        for idx in range(5):
-            self.assertEqual(panel.hit_settings(0, 80, 95 + idx * 46), 10 + idx)
-        # Tab 0 (Umumiy): 4 rows @ 60px
-        for row in range(4):
-            self.assertEqual(panel.hit_settings(0, 300, 90 + row * 60), row)
-        # Tab 1 (Yoziş): 3 interactive rows, 4th ("Zaxira tugmalar") non-interactive
-        for row in range(3):
-            self.assertEqual(panel.hit_settings(1, 300, 90 + row * 60), row)
-        self.assertEqual(panel.hit_settings(1, 300, 90 + 3 * 60), -1)
-        # Tab 2 (Ilovalar): app rows + footer 7, 8, 9
-        self.assertEqual(panel.hit_settings(2, 300, 100, app_count=2), 0)
-        self.assertEqual(panel.hit_settings(2, 300, 172, app_count=2), 1)
-        self.assertEqual(panel.hit_settings(2, 300, 244, app_count=2), -1)
-        self.assertEqual(panel.hit_settings(2, 300, 350, app_count=2), 7)
-        self.assertEqual(panel.hit_settings(2, 470, 350, app_count=2), 8)
-        self.assertEqual(panel.hit_settings(2, 580, 350, app_count=2), 9)
-        # Tab 3 (Maxfiylik): info-only
-        self.assertEqual(panel.hit_settings(3, 300, 100), -1)
-        # Tab 4 (Haqida): only row 2 ("Taniştiruvni qayta oçiş ›")
-        self.assertEqual(panel.hit_settings(4, 300, 100), -1)
-        self.assertEqual(panel.hit_settings(4, 300, 172), -1)
-        self.assertEqual(panel.hit_settings(4, 300, 250), 2)
+        # Koordinatalar Rust tomonidan beriladi. Bo‘sh joylar faol emas.
+        items = [[10, 12, 83, 162, 40], [0, 194, 76, 458, 58], [1, 194, 136, 458, 58]]
+        self.assertEqual(panel.hit_settings(items, 12, 83), 10)
+        self.assertEqual(panel.hit_settings(items, 651.9, 133.9), 0)
+        self.assertEqual(panel.hit_settings(items, 652, 100), -1)
+        self.assertEqual(panel.hit_settings(items, 300, 134), -1)
+        self.assertEqual(panel.hit_settings(items, 300, 136), 1)
+
+    def test_settings_targets(self) -> None:
+        pages = [[], [[10], [0], [1], [2]], [[10], [0], [1], [2], [7], [8], [9]]]
+        missing = {"has_dict": False, "has_model": False}
+        self.assertEqual(panel.settings_targets(pages, 1, 0, missing), [[10], [2]])
+        self.assertEqual(panel.settings_targets(pages, 1, 0, {}), pages[1])
+        self.assertEqual(panel.settings_targets(pages, 2, 0, {}), [[10], [7], [8], [9]])
+        self.assertEqual(panel.settings_targets(pages, 2, 2, {}), [[10], [0], [1], [7], [8], [9]])
 
     def test_hit_journey(self) -> None:
         # Sound toggle ♪

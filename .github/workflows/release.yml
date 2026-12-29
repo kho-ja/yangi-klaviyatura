@@ -1,18 +1,40 @@
 name: Release
 
 on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
   push:
     tags:
       - 'v*'
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   DATA_URL: https://github.com/kho-ja/yangi-klaviyatura/releases/download/v0.2.0/yangi-klaviyatura-data-0.2.0.tar.gz
 
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      number: ${{ steps.version.outputs.number }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: version
+        run: |
+          set -e
+          if [[ "$GITHUB_EVENT_NAME" = push ]]; then
+            number=$(python3 scripts/check-release-version.py "$GITHUB_REF_NAME")
+          else
+            number=$(python3 scripts/check-release-version.py)
+          fi
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+
   build-windows:
+    needs: version
+    env:
+      RC_VERSION: ${{ needs.version.outputs.number }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -26,56 +48,81 @@ jobs:
           Invoke-WebRequest -Uri $env:DATA_URL -OutFile data.tar.gz
           tar -xzf data.tar.gz -C target\release\data
           Remove-Item data.tar.gz
-          cargo run --release -p yangi-klaviyatura-engine --bin build_lexicon -- --data target\release\data
+          cargo run --locked --release -p yangi-klaviyatura-engine --bin build_lexicon -- --data target\release\data
+      - name: Ensure Inno Setup 6 is available
+        shell: pwsh
+        run: |
+          if (!(Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            $setup = Join-Path $env:RUNNER_TEMP 'innosetup-6.7.4.exe'
+            Invoke-WebRequest https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe -OutFile $setup
+            if ((Get-FileHash $setup).Hash -ne 'a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c') {
+              throw 'Inno Setup digest mismatch'
+            }
+            $process = Start-Process $setup -ArgumentList '/CURRENTUSER /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-' -PassThru -Wait
+            if ($process.ExitCode) { throw 'Inno Setup installation failed' }
+          }
       - name: Build standalone Desktop Preview
         shell: pwsh
         run: ./scripts/package-desktop.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-preview
-          path: target/desktop/Yangi-Klaviyatura-Desktop-Preview-*.exe
+          if-no-files-found: error
+          path: |
+            target/desktop/Yangi-Klaviyatura-Desktop-Preview-*.exe
+            target/desktop/Yangi-Klaviyatura-Desktop-Preview-*.exe.sha256.txt
       - name: Package Windows Setup.exe
         shell: pwsh
         run: |
-          $version = $env:GITHUB_REF_NAME.TrimStart('v')
+          $version = $env:RC_VERSION
           ./scripts/package-windows-release.ps1 -Version $version
+      - name: Verify Windows installations on the hosted runner
+        shell: pwsh
+        timeout-minutes: 10
+        run: ./scripts/test-windows-release.ps1 -Version $env:RC_VERSION -RunnerEnvironment '${{ runner.environment }}'
       - uses: actions/upload-artifact@v4
         with:
           name: windows-assets
+          if-no-files-found: error
           path: |
             release/Yangi-Ozbek-Klaviaturasi-*-Setup.exe
             release/Yangi-Ozbek-Klaviaturasi-*-Setup.exe.sha256.txt
 
   build-macos:
+    needs: version
+    env:
+      RC_VERSION: ${{ needs.version.outputs.number }}
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - name: Build macOS daemon (release)
-        run: cargo build --release -p yangi-klaviyatura-macos
+        run: cargo build --locked --release -p yangi-klaviyatura-macos
       - name: Download model + lexicon data and build lexicon.bin
         run: |
           mkdir -p target/release/data
           curl -fSL "$DATA_URL" -o /tmp/data.tar.gz
           tar -xzf /tmp/data.tar.gz -C target/release/data
           rm -f /tmp/data.tar.gz
-          cargo run --release -p yangi-klaviyatura-engine --bin build_lexicon -- --data target/release/data
+          cargo run --locked --release -p yangi-klaviyatura-engine --bin build_lexicon -- --data target/release/data
       - name: Package macOS .pkg installer + tarball
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
+          VERSION="$RC_VERSION"
           bash scripts/package-macos-pkg.sh "$VERSION" aarch64
           STAGE="release/yangi-klaviyatura-${VERSION}-macos-aarch64"
           mkdir -p "$STAGE/data" "$STAGE/assets"
           cp target/release/yangi-klaviyatura-macos "$STAGE/"
           cp scripts/install-macos.sh scripts/uninstall-macos.sh "$STAGE/"
           chmod +x "$STAGE/yangi-klaviyatura-macos" "$STAGE/install-macos.sh" "$STAGE/uninstall-macos.sh"
-          cp -f target/release/data/* "$STAGE/data/"
+          bash scripts/stage-archive-data.sh target/release/data "$STAGE" "$VERSION"
           cp -f crates/daemon-macos/assets/YangiKlaviyatura.icns "$STAGE/assets/"
           tar -czf "release/yangi-klaviyatura-${VERSION}-macos-aarch64.tar.gz" -C release "yangi-klaviyatura-${VERSION}-macos-aarch64"
           (cd release && shasum -a 256 "yangi-klaviyatura-${VERSION}-macos-aarch64.tar.gz" > "yangi-klaviyatura-${VERSION}-macos-aarch64.tar.gz.sha256.txt")
+          bash scripts/test-macos-release.sh "$VERSION"
       - uses: actions/upload-artifact@v4
         with:
           name: macos-assets
+          if-no-files-found: error
           path: |
             release/Yangi-Ozbek-Klaviaturasi-*-macos-aarch64.pkg
             release/Yangi-Ozbek-Klaviaturasi-*-macos-aarch64.pkg.sha256.txt
@@ -83,6 +130,9 @@ jobs:
             release/yangi-klaviyatura-*-macos-aarch64.tar.gz.sha256.txt
 
   build-linux:
+    needs: version
+    env:
+      RC_VERSION: ${{ needs.version.outputs.number }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -90,30 +140,47 @@ jobs:
       - name: Install Linux system libraries (fontconfig)
         run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev pkg-config
       - name: Build Linux daemon (release)
-        run: cargo build --release -p yangi-klaviyatura-linux
+        run: cargo build --locked --release -p yangi-klaviyatura-linux
       - name: Download model + lexicon data and build lexicon.bin
         run: |
           mkdir -p target/release/data
           curl -fSL "$DATA_URL" -o /tmp/data.tar.gz
           tar -xzf /tmp/data.tar.gz -C target/release/data
           rm -f /tmp/data.tar.gz
-          cargo run --release -p yangi-klaviyatura-engine --bin build_lexicon -- --data target/release/data
+          cargo run --locked --release -p yangi-klaviyatura-engine --bin build_lexicon -- --data target/release/data
       - name: Package Linux .deb + tarball
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
+          VERSION="$RC_VERSION"
           bash scripts/package-linux-deb.sh "$VERSION" amd64
           STAGE="release/yangi-klaviyatura-${VERSION}-linux-x86_64"
           mkdir -p "$STAGE/data" "$STAGE/assets"
           cp target/release/yangi-klaviyatura-linux "$STAGE/"
           cp scripts/install-linux.sh scripts/uninstall-linux.sh "$STAGE/"
           chmod +x "$STAGE/yangi-klaviyatura-linux" "$STAGE/install-linux.sh" "$STAGE/uninstall-linux.sh"
-          cp -f target/release/data/* "$STAGE/data/"
-          cp -f crates/daemon-linux/assets/* "$STAGE/assets/"
+          bash scripts/stage-archive-data.sh target/release/data "$STAGE" "$VERSION"
+          cp -f crates/daemon-linux/assets/* docs/assets/yangi-klaviyatura.svg "$STAGE/assets/"
           tar -czf "release/yangi-klaviyatura-${VERSION}-linux-x86_64.tar.gz" -C release "yangi-klaviyatura-${VERSION}-linux-x86_64"
           (cd release && sha256sum "yangi-klaviyatura-${VERSION}-linux-x86_64.tar.gz" > "yangi-klaviyatura-${VERSION}-linux-x86_64.tar.gz.sha256.txt")
+          bash scripts/test-linux-release.sh "$VERSION"
+      - name: Upgrade the previous Debian package in a disposable container
+        run: |
+          curl -fsSL --retry 3 https://github.com/kho-ja/yangi-klaviyatura/releases/download/v0.5.0/yangi-klaviyatura_0.5.0_amd64.deb -o "$RUNNER_TEMP/previous.deb"
+          echo "38286ddf6e14355d041baff0193ad5e5afb81556f5facc5ffda761d14a948041  $RUNNER_TEMP/previous.deb" | sha256sum -c -
+          docker run --rm -v "$RUNNER_TEMP/previous.deb:/previous.deb:ro" \
+            -v "$PWD/release/yangi-klaviyatura_${RC_VERSION}_amd64.deb:/current.deb:ro" \
+            -e RC_VERSION -e DEBIAN_FRONTEND=noninteractive ubuntu:24.04 bash -euo pipefail -c '
+              apt-get update -qq
+              apt-get install -y --no-install-recommends /previous.deb libfontconfig1
+              apt-get install -y --no-install-recommends /current.deb
+              test "$(dpkg-query -W -f="\${Version}" yangi-klaviyatura)" = "$RC_VERSION"
+              yangi-klaviyatura-linux --data /usr/share/yangi-klaviyatura/data --selftest "G’isht o’zbekcha " | grep -F "Ğişt özbekça"
+              dpkg --purge yangi-klaviyatura
+              test ! -e /usr/bin/yangi-klaviyatura-linux
+            '
       - uses: actions/upload-artifact@v4
         with:
           name: linux-assets
+          if-no-files-found: error
           path: |
             release/yangi-klaviyatura_*_amd64.deb
             release/yangi-klaviyatura_*_amd64.deb.sha256.txt
@@ -121,9 +188,13 @@ jobs:
             release/yangi-klaviyatura-*-linux-x86_64.tar.gz.sha256.txt
 
   publish:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
     needs: [build-windows, build-macos, build-linux]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -133,46 +204,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
-          cat > notes.md <<EOF
-          ## Yangi O'zbek Klaviaturasi ${GITHUB_REF_NAME} (Windows, macOS, Linux)
-
-          Eski lotin alifbosida yozilgan matnni avtomatik ravishda yangi o'zbek alifbosiga (\`ö\`, \`ğ\`, \`ş\`, \`ç\`) o'giradi — to'liq model + 947k so'zlik lug'at + Backspace undo + inglizcha \`o'clock\` himoyasi (T12) bilan.
-
-          ---
-
-          ### Windows Desktop Preview
-          [![Made with Slint](https://raw.githubusercontent.com/kho-ja/yangi-klaviyatura/main/docs/assets/made-with-slint.png)](https://slint.dev/)
-
-          Yangi-Klaviyatura-Desktop-Preview paketida tizimga til qo‘shish shart emas. TSF bilan bir vaqtda ishlatmang.
-
-          ### Windows 10 / 11 (TSF klaviatura)
-          1. **\`Yangi-Ozbek-Klaviaturasi-${VERSION}-Setup.exe\`** ni yuklab oling va **Next → Install → Finish** bosing.
-             *(SmartScreen chiqsa: **More info → Run anyway**.)*
-          2. **Settings → Time & Language → Language & region → Add a language → Uzbek (Latin)**.
-          3. **\`Win + Space\` → \`O'zbek (Yangi)\`** ni tanlang.
-
-          ### macOS (Apple Silicon — \`CGEventTap\`)
-          - **Eng oson yo'l (Gatekeeper ogohlantirishisiz, 1 qator):**
-            \`\`\`bash
-            curl -fsSL https://raw.githubusercontent.com/kho-ja/yangi-klaviyatura/main/scripts/get.sh | bash
-            \`\`\`
-          - **Yoki \`.pkg\` faylini brauzerdan yuklab:** **\`Yangi-Ozbek-Klaviaturasi-${VERSION}-macos-aarch64.pkg\`** ni ikki marta bosing.
-            - *macOS Gatekeeper "Apple could not verify…" oynasini chiqarsa:* **Done** bosing *(Move to Trash emas!)* → **System Settings → Privacy & Security** → pastda **Open Anyway** bosing.
-          - **macOS ruxsatlari (bir marta):**
-            1. **System Settings → Privacy & Security → Accessibility** → **Yangi O'zbek Klaviaturasi** ni **ON** qiling *(ro'yxatda yo'q bo'lsa \`+\` bosib **Applications** papkasidan tanlang)*.
-            2. **System Settings → Privacy & Security → Input Monitoring** → agar **Yangi O'zbek Klaviaturasi** ko'rinsa, uni ham **ON** qiling.
-            3. Ruxsat yoqilgach 2 soniya ichida klaviatura o'zi avtomatik faollashadi.
-          - Yoqib-o'chirish: **\`Ctrl + Option + Y\`**.
-
-          ### Linux (x86_64, Wayland & X11)
-          - **Ubuntu / Debian / Mint (1-klik \`.deb\`):** **\`yangi-klaviyatura_${VERSION}_amd64.deb\`** ni yuklab olib oching (yoki \`sudo apt install ./yangi-klaviyatura_${VERSION}_amd64.deb\`).
-          - **Barcha Linux (Fedora, AlmaLinux, Arch, Ubuntu) — 1 qatorli buyruq:**
-            \`\`\`bash
-            curl -fsSL https://raw.githubusercontent.com/kho-ja/yangi-klaviyatura/main/scripts/get.sh | bash
-            \`\`\`
-          - Yoqib-o'chirish: **\`Ctrl + Alt + Y\`** (birinchi marta o'rnatganda chiqib qayta kiring).
-          EOF
-          gh release create "$GITHUB_REF_NAME" dist/* \
+          (cd dist && sha256sum -c *.sha256.txt)
+          notes=(--generate-notes)
+          if [[ -f "docs/releases/$VERSION.md" ]]; then
+            notes=(--notes-file "docs/releases/$VERSION.md")
+          fi
+          if [[ "$VERSION" == 0.6.0 ]]; then
+            cp docs/assets/birinchi-soz.{mp4,uz.srt} dist/
+          fi
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag \
             --repo "$GITHUB_REPOSITORY" \
             --title "Yangi O'zbek Klaviaturasi ${GITHUB_REF_NAME}" \
-            --notes-file notes.md
+            "${notes[@]}"

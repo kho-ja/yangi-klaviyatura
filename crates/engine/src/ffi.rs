@@ -8,37 +8,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, Once, OnceLock};
 
 use crate::normalize::is_word_char;
+use crate::resources::{find_model_path, ResourcePaths};
 use crate::Engine;
 
 static INIT_ONCE: Once = Once::new();
 static LOADED_ENGINE: OnceLock<Mutex<Engine>> = OnceLock::new();
-
-fn load_engine_from_dir(data_dir: &Path) -> Option<Engine> {
-    let model_path = data_dir.join("model.bin");
-    let lexicon_path = crate::lexicon::find_lexicon_path(data_dir)?;
-    let reject_path = data_dir.join("english_reject.txt");
-    let suffix_path = ["suffixes.txt", "affixes.txt", "uz_UZ.aff"]
-        .iter()
-        .map(|n| data_dir.join(n))
-        .find(|p| p.exists());
-
-    let mut engine = Engine::new();
-    let ok = engine.load_resources(
-        &model_path,
-        &lexicon_path,
-        if reject_path.exists() {
-            Some(reject_path.as_path())
-        } else {
-            None
-        },
-        suffix_path.as_deref(),
-    );
-    if ok {
-        Some(engine)
-    } else {
-        None
-    }
-}
 
 unsafe fn utf16_to_string(ptr: *const u16, len: usize) -> String {
     if ptr.is_null() || len == 0 {
@@ -58,6 +32,18 @@ unsafe fn write_utf16(s: &str, output: *mut u16, output_capacity: usize) -> usiz
     encoded.len()
 }
 
+/// TSF katalogni tanlayotganda model formatini Rust bilan bir xil aniqlashi kerak.
+///
+/// # Safety
+///
+/// `dir_len > 0` bo'lsa, `dir_utf16` kamida `dir_len` ta o'qiladigan `u16` ga ishora qilishi shart.
+#[no_mangle]
+pub unsafe extern "C" fn yangi_engine_has_model(dir_utf16: *const u16, dir_len: usize) -> u8 {
+    // SAFETY: chaqiruvchi yuqoridagi UTF-16 bufer shartini bajaradi.
+    let dir = unsafe { utf16_to_string(dir_utf16, dir_len) };
+    u8::from(!dir.is_empty() && find_model_path(Path::new(&dir)).is_some())
+}
+
 /// Fon oqimida `data/` katalogidan model va lug'atni bir marta yuklashni boshlaydi.
 ///
 /// # Safety
@@ -75,7 +61,7 @@ pub unsafe extern "C" fn yangi_engine_init_data_dir(dir_utf16: *const u16, dir_l
         let _ = std::thread::Builder::new()
             .name("yangi-engine-loader".to_string())
             .spawn(move || {
-                if let Some(engine) = load_engine_from_dir(&path) {
+                if let Some(engine) = ResourcePaths::discover(&path).load() {
                     let _ = LOADED_ENGINE.set(Mutex::new(engine));
                 }
             });
@@ -100,7 +86,7 @@ pub unsafe extern "C" fn yangi_engine_init_data_dir_sync(
     if dir_str.is_empty() {
         return 0;
     }
-    if let Some(engine) = load_engine_from_dir(Path::new(&dir_str)) {
+    if let Some(engine) = ResourcePaths::discover(Path::new(&dir_str)).load() {
         let _ = LOADED_ENGINE.set(Mutex::new(engine));
         1
     } else {
@@ -200,5 +186,23 @@ pub extern "C" fn yangi_engine_reset_context() {
         if let Ok(mut eng) = lock.lock() {
             eng.reset_context();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tsf_checks_mapped_model_without_loading_it() {
+        let dir = std::env::temp_dir().join(format!("yk-tsf-ö-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path: Vec<_> = dir.to_string_lossy().encode_utf16().collect();
+        // SAFETY: `path` har bir chaqiruv davomida o'qish uchun yaroqli.
+        let has_model = || unsafe { yangi_engine_has_model(path.as_ptr(), path.len()) };
+        assert_eq!(has_model(), 0);
+        std::fs::write(dir.join("model.ykmm"), b"stub").unwrap();
+        assert_eq!(has_model(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

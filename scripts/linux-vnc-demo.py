@@ -106,7 +106,7 @@ class MockDaemon:
             "has_model": True,
             "has_dict": True,
             "error": False,
-            "version": "0.2.0",
+            "version": "0.6.0",
             "fallback": "Shift+O→ö · Shift+G→ğ · Shift+S→ş · Shift+C→ç",
             "exceptions": ["xterm"],
         }
@@ -114,8 +114,9 @@ class MockDaemon:
         env["YANGI_KLAVIYATURA_ASSETS"] = os.path.join(
             REPO_ROOT, "crates/daemon-linux/assets"
         )
+        layout = subprocess.check_output([BIN_PATH, "--settings-layout"], text=True).strip()
         self.proc = subprocess.Popen(
-            [sys.executable, PANEL_PY, BIN_PATH],
+            [sys.executable, PANEL_PY, BIN_PATH, layout],
             stdin=child_sock,
             env=env,
         )
@@ -189,12 +190,12 @@ class MockDaemon:
                     ex.append(app_id)
                 self.state["exceptions"] = ex
                 self.send_state()
-            elif cmd == "accept" and len(parts) >= 2:
+            elif cmd == "accept" and len(parts) == 3:
                 try:
-                    idx = int(parts[1])
+                    rev, idx = int(parts[1]), int(parts[2])
                 except ValueError:
-                    idx = 0
-                GLib.idle_add(self.on_accept, idx)
+                    continue
+                GLib.idle_add(self.on_accept, rev, idx)
             elif cmd == "quit":
                 self.on_log("Quit requested from tray popover (kept alive for demo).")
 
@@ -232,7 +233,7 @@ class ControlWindow(Gtk.Window):
 
         intro = Gtk.Label()
         intro.set_markup(
-            "<b>Linux UI Live Test Bench</b>\n"
+            "<b>Linux UI · Demo dictionary</b>\n"
             "<small>Type below (e.g. <i>ozb</i>, <i>shahar</i>, <i>salom</i>, <i>toshk</i>) for live autocomplete\n"
             "with ↑/↓/Tab/Enter/Esc + click-to-select, or use the buttons below.</small>"
         )
@@ -244,6 +245,46 @@ class ControlWindow(Gtk.Window):
         self.entry.connect("changed", self._on_entry_changed)
         self.entry.connect("key-press-event", self._on_entry_key)
         vbox.pack_start(self.entry, False, False, 4)
+
+        data_dir = os.path.join(REPO_ROOT, "target/linux-docker/data")
+        if any(os.path.isfile(os.path.join(data_dir, name)) for name in ("model.bin", "model.ykmm")):
+            controls = Gtk.Box(spacing=6)
+            keys = Gtk.Entry()
+            keys.set_text("s a l Down Enter")
+            run = Gtk.Button(label="Run real engine")
+            result = Gtk.Label(xalign=0)
+            result.set_line_wrap(True)
+            result.set_max_width_chars(58)
+            controls.pack_start(keys, True, True, 0)
+            controls.pack_start(run, False, False, 0)
+            vbox.pack_start(controls, False, False, 0)
+            vbox.pack_start(result, False, False, 0)
+
+            def simulate(_widget):
+                sequence = keys.get_text().split()
+                if not run.get_sensitive() or not sequence or any(k.startswith("--") for k in sequence):
+                    return
+                run.set_sensitive(False)
+                result.set_text("Running…")
+
+                def worker():
+                    try:
+                        output = subprocess.check_output(
+                            [BIN_PATH, "--data", data_dir, "--simulate", *sequence],
+                            text=True, timeout=30,
+                        )
+                        lines = output.splitlines()
+                        message = "\n".join(lines[:1] + lines[2:3])
+                    except (OSError, subprocess.SubprocessError) as exc:
+                        message = str(exc)
+                    GLib.idle_add(result.set_text, message)
+                    GLib.idle_add(run.set_sensitive, True)
+
+                threading.Thread(target=worker, daemon=True).start()
+
+            run.connect("clicked", simulate)
+            keys.connect("activate", simulate)
+            result.set_text("Try  s a l  ·  s a l Tab  ·  s a l Down Enter")
 
         self.log_buf = Gtk.TextBuffer()
         self.daemon = MockDaemon(self._append_log, self._accept_visible)
@@ -370,7 +411,9 @@ class ControlWindow(Gtk.Window):
             return True
         return False
 
-    def _accept_visible(self, visible_idx: int) -> bool:
+    def _accept_visible(self, rev: int, visible_idx: int) -> bool:
+        if rev != self.daemon.rev:
+            return False
         count = min(5, len(self.candidates))
         if count == 0:
             return False

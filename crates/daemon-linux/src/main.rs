@@ -306,7 +306,11 @@ pub(crate) fn handle_frame_command(line: &str) -> Option<(u32, u32, Vec<u8>)> {
         let rgb =
             yk_desktop_ui::render_settings_for_os(&view, yk_desktop_ui::TargetOs::Linux, scale);
         let s = u32::from(scale);
-        return Some((660 * s, 396 * s, rgb_to_rgba(&rgb)));
+        return Some((
+            yk_desktop_ui::SETTINGS_WIDTH as u32 * s,
+            yk_desktop_ui::SETTINGS_HEIGHT as u32 * s,
+            rgb_to_rgba(&rgb),
+        ));
     }
 
     None
@@ -404,7 +408,7 @@ pub(crate) fn simulate_tokens(tokens: &[&str], desktop: &mut Desktop) -> Simulat
             continue;
         }
         if let Some(idx) = token.strip_prefix("Click:").and_then(|s| s.parse::<usize>().ok()) {
-            if let Some(outputs) = desktop.accept_visible(idx) {
+            if let Some(outputs) = desktop.accept_visible(desktop.revision, idx) {
                 let steps = plan_injection(&outputs, mods.caps_lock());
                 for &step in &steps {
                     apply_injection_to_screen(&mut screen, step, mods.caps_lock());
@@ -414,7 +418,7 @@ pub(crate) fn simulate_tokens(tokens: &[&str], desktop: &mut Desktop) -> Simulat
             continue;
         }
         if let Some(app_id) = token.strip_prefix("App:") {
-            desktop.set_active_app(app_id);
+            desktop.focus_changed(app_id);
             continue;
         }
         if let Some(app_id) = token.strip_prefix("Exclude:") {
@@ -573,6 +577,10 @@ fn run_simulate(args: &[String]) {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("--settings-layout") {
+        println!("{}", panel::settings_layout());
+        return;
+    }
     if args.get(1).map(String::as_str) == Some("--desktop-frames") {
         if let Err(e) = frames() {
             eprintln!("Slint: {e}");
@@ -643,7 +651,7 @@ fn main() {
     #[cfg(not(target_os = "linux"))]
     {
         eprintln!(
-            "yangi-klaviyatura-linux faqat Linux'da ishlaydi (--selftest, --simulate va --desktop-frames bundan mustasno)."
+            "yangi-klaviyatura-linux faqat Linux'da ishlaydi (--selftest, --simulate, --settings-layout va --desktop-frames bundan mustasno)."
         );
         std::process::exit(1);
     }

@@ -4,7 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-DEFAULT_VERSION="0.2.0"
+DEFAULT_VERSION="0.6.0"
 if [ -f "$REPO_ROOT/crates/daemon-linux/Cargo.toml" ]; then
     parsed_version="$(tr -d '\r' < "$REPO_ROOT/crates/daemon-linux/Cargo.toml" | sed -n 's/^version = "\([^"]*\)"/\1/p' | head -n 1 || true)"
     if [ -n "$parsed_version" ]; then
@@ -38,11 +38,8 @@ for name in model.ykmm model.bin suggestions.bin lexicon.bin english_reject.txt 
     fi
 done
 
-if [ ! -f "$STAGE_DATA/model.ykmm" ] && [ -f "$STAGE_DATA/model.bin" ]; then
-    echo "Building model.ykmm from model.bin..."
-    cargo run --locked --release --manifest-path "$REPO_ROOT/Cargo.toml" \
-        -p yangi-klaviyatura-engine --bin build_mapped -- \
-        "$STAGE_DATA/model.bin" "$STAGE_DATA/model.ykmm"
+if [ -f "$STAGE_DATA/model.bin" ]; then
+    rm -f "$STAGE_DATA/model.ykmm"
 fi
 
 if [ ! -f "$STAGE_DATA/suggestions.bin" ] && [ -f "$STAGE_DATA/lexicon.bin" ]; then
@@ -92,13 +89,17 @@ if [ -n "$ASSETS_SRC" ]; then
     done
 fi
 
+mkdir -p "$PKG_ROOT/usr/share/icons/hicolor/scalable/apps"
+install -m 644 "$REPO_ROOT/docs/assets/yangi-klaviyatura.svg" \
+    "$PKG_ROOT/usr/share/icons/hicolor/scalable/apps/yangi-klaviyatura.svg"
+
 cat > "$PKG_ROOT/usr/share/applications/yangi-klaviyatura.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application
 Name=Yangi O'zbek Klaviaturasi
 Comment=2026-yilgi yangi o'zbek alifbosiga avtomatik konvertatsiya (Wayland va X11)
 Exec=/usr/bin/yangi-klaviyatura-linux --data /usr/share/yangi-klaviyatura/data
-Icon=/usr/share/yangi-klaviyatura/assets/tray-active.png
+Icon=yangi-klaviyatura
 Terminal=false
 Categories=Utility;
 StartupNotify=false
@@ -131,7 +132,7 @@ Version: ${VERSION}
 Section: utils
 Priority: optional
 Architecture: ${ARCH}
-Depends: python3, python3-gi, python3-gi-cairo, gir1.2-gtk-3.0, gir1.2-atspi-2.0, at-spi2-core
+Depends: libfontconfig1, python3, python3-gi, python3-gi-cairo, gir1.2-gtk-3.0, gir1.2-atspi-2.0, at-spi2-core
 Recommends: pipewire-bin | pulseaudio-utils | alsa-utils
 Installed-Size: ${INSTALLED_SIZE}
 Maintainer: kho-ja <https://github.com/kho-ja/yangi-klaviyatura>

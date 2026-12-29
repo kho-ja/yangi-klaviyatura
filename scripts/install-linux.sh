@@ -8,8 +8,10 @@ fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-DEFAULT_VERSION="0.2.0"
-if [ -f "$REPO_ROOT/crates/daemon-linux/Cargo.toml" ]; then
+DEFAULT_VERSION="0.6.0"
+if [ -s "$SCRIPT_DIR/VERSION" ]; then
+    DEFAULT_VERSION="$(cat "$SCRIPT_DIR/VERSION")"
+elif [ -f "$REPO_ROOT/crates/daemon-linux/Cargo.toml" ]; then
     parsed_version="$(tr -d '\r' < "$REPO_ROOT/crates/daemon-linux/Cargo.toml" | sed -n 's/^version = "\([^"]*\)"/\1/p' | head -n 1 || true)"
     if [ -n "$parsed_version" ]; then
         DEFAULT_VERSION="$parsed_version"
@@ -27,7 +29,7 @@ SERVICE_DIR="$HOME/.config/systemd/user"
 SERVICE_FILE="$SERVICE_DIR/yangi-klaviyatura.service"
 UDEV_RULE="/etc/udev/rules.d/99-yangi-klaviyatura.rules"
 
-DATA_URL="${YANGI_DATA_URL:-https://github.com/kho-ja/yangi-klaviyatura/releases/download/v${VERSION}/yangi-klaviyatura-data-${VERSION}.tar.gz}"
+DATA_URL="${YANGI_DATA_URL:-https://github.com/kho-ja/yangi-klaviyatura/releases/download/v0.2.0/yangi-klaviyatura-data-0.2.0.tar.gz}"
 
 if ! /usr/bin/python3 -I -c 'import gi; gi.require_foreign("cairo"); gi.require_version("Gtk","3.0"); gi.require_version("Atspi","2.0"); from gi.repository import Gtk, Atspi'; then
     echo "Install python3-gi, python3-gi-cairo, gir1.2-gtk-3.0, gir1.2-atspi-2.0 and at-spi2-core first." >&2
@@ -52,6 +54,7 @@ WORK="$(mktemp -d)"
 bin_tmp="$(mktemp "$BIN_DIR/.yk.XXXXXXXX")"
 trap 'rm -rf "$WORK"; rm -f "$bin_tmp"' EXIT
 STAGE_DATA="$WORK/data"
+bundled_data=0
 mkdir -p "$STAGE_DATA"
 
 copy_data_source() {
@@ -68,6 +71,7 @@ if [ -n "${YANGI_KLAVIYATURA_DATA:-}" ] && { [ -f "$YANGI_KLAVIYATURA_DATA/model
     echo "Staged data from YANGI_KLAVIYATURA_DATA=$YANGI_KLAVIYATURA_DATA"
 elif [ -f "$SCRIPT_DIR/data/model.ykmm" ] || [ -f "$SCRIPT_DIR/data/model.bin" ]; then
     copy_data_source "$SCRIPT_DIR/data"
+    bundled_data=1
     echo "Staged data from $SCRIPT_DIR/data"
 elif [ -f "$REPO_ROOT/target/release/data/model.ykmm" ] || [ -f "$REPO_ROOT/target/release/data/model.bin" ]; then
     copy_data_source "$REPO_ROOT/target/release/data"
@@ -111,6 +115,24 @@ for name in model.ykmm model.bin suggestions.bin lexicon.bin english_reject.txt 
     fi
 done
 
+# Avoid shadowing a mapped-only update with the previous installation's model.
+if [ -f "$STAGE_DATA/model.ykmm" ] && [ ! -f "$STAGE_DATA/model.bin" ] && [ -f "$DATA_DIR/model.bin" ]; then
+    mv -f "$DATA_DIR/model.bin" "$WORK/old-model.bin"
+fi
+# Legacy suffix lists take precedence over the archive's dictionary.
+if [ "$bundled_data" = 1 ] && [ -f "$STAGE_DATA/uz_UZ.aff" ]; then
+    for name in suffixes.txt affixes.txt; do
+        if [ -f "$DATA_DIR/$name" ]; then
+            mv -f "$DATA_DIR/$name" "$WORK/old-$name"
+        fi
+    done
+fi
+
+# A replacement dictionary must never use the previous suggestion index.
+if [ -f "$STAGE_DATA/lexicon.bin" ] && [ ! -f "$STAGE_DATA/suggestions.bin" ] && [ -f "$DATA_DIR/suggestions.bin" ]; then
+    mv -f "$DATA_DIR/suggestions.bin" "$WORK/old-suggestions.bin"
+fi
+
 # 3. Install Design 1 tray icons and audio assets
 ASSETS_SRC=""
 if [ -d "$REPO_ROOT/crates/daemon-linux/assets" ]; then
@@ -137,6 +159,17 @@ if [ -n "$ASSETS_SRC" ]; then
     done
 else
     echo "Warning: UI/audio assets directory not found; tray will use fallback icons." >&2
+fi
+
+# Share the scalable launcher icon with the XDG autostart entry.
+icon="$REPO_ROOT/docs/assets/yangi-klaviyatura.svg"
+if [ -f "$SCRIPT_DIR/assets/yangi-klaviyatura.svg" ]; then
+    icon="$SCRIPT_DIR/assets/yangi-klaviyatura.svg"
+fi
+if [ -f "$icon" ]; then
+    install -Dm644 "$icon" "$HOME/.local/share/icons/hicolor/scalable/apps/yangi-klaviyatura.svg"
+elif [ -f "$ASSETS_DIR/tray-active.png" ]; then
+    install -Dm644 "$ASSETS_DIR/tray-active.png" "$HOME/.local/share/pixmaps/yangi-klaviyatura.png"
 fi
 
 # 4. Install binary atomically
@@ -167,7 +200,7 @@ Type=Application
 Name=Yangi O'zbek Klaviaturasi
 Comment=2026-yilgi yangi o'zbek alifbosiga avtomatik konvertatsiya (Wayland va X11)
 Exec=${BIN_DIR}/yangi-klaviyatura-linux --data ${DATA_DIR}
-Icon=${ASSETS_DIR}/tray-active.png
+Icon=yangi-klaviyatura
 Terminal=false
 Categories=Utility;
 StartupNotify=false

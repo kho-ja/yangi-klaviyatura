@@ -14,6 +14,10 @@ AppMutex=Local\YangiKlaviyaturaDaemon
 UninstallDisplayIcon={app}\yangi-klaviyatura-windows.exe
 Compression=lzma2
 SolidCompression=yes
+[InstallDelete]
+Type: files; Name: "{app}\data\model.bin"
+Type: files; Name: "{app}\data\suffixes.txt"
+Type: files; Name: "{app}\data\affixes.txt"
 [Files]
 Source: "..\..\target\desktop\data\suggestions.bin"; DestDir: "{app}\data"; Flags: ignoreversion
 Source: "..\..\target\release\yangi-klaviyatura-windows.exe"; DestDir: "{app}"; Flags: ignoreversion

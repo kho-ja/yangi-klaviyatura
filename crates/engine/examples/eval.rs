@@ -17,7 +17,7 @@
 
 use std::path::Path;
 
-use yangi_klaviyatura_engine::Engine;
+use yangi_klaviyatura_engine::resources::ResourcePaths;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -28,24 +28,10 @@ fn main() {
     let data_dir = Path::new(&args[0]);
     let cases_path = Path::new(&args[1]);
 
-    // Qo'shimchalar: `suffixes.txt` (korpusdan, litsenziya toza) ustuvor;
-    // `uz_UZ.aff` faqat eski ma'lumotlar uchun zaxira.
-    let suffix_path = ["suffixes.txt", "uz_UZ.aff"]
-        .iter()
-        .map(|name| data_dir.join(name))
-        .find(|p| p.exists());
-
-    let mut engine = Engine::new();
-    let loaded = engine.load_resources(
-        &data_dir.join("model.bin"),
-        &data_dir.join("lexicon.txt"),
-        Some(&data_dir.join("english_reject.txt")),
-        suffix_path.as_deref(),
-    );
-    if !loaded {
+    let Some(mut engine) = ResourcePaths::discover(data_dir).load() else {
         eprintln!("resurslar yuklanmadi: {}", data_dir.display());
         std::process::exit(2);
-    }
+    };
 
     let text = match std::fs::read_to_string(cases_path) {
         Ok(t) => t,

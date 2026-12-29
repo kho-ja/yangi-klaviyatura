@@ -26,6 +26,7 @@ for state in "${STATES[@]}"; do
     src_png="${TMP_DIR}/${state}-256.png"
     sips -s format png "${ico}" --out "${src_png}" >/dev/null
     sips -z 36 36 "${src_png}" --out "${ASSETS_DIR}/tray-${state}.png" >/dev/null
+    cp "${ASSETS_DIR}/tray-${state}.png" "${ASSETS_DIR}/../../daemon-linux/assets/tray-${state}.png"
     echo "Generated tray-${state}.png"
 done
 

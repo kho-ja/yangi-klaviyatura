@@ -8,9 +8,13 @@ use slint::{
 };
 use std::{cell::OnceCell, rc::Rc};
 
+mod settings;
+pub use settings::*;
+
 slint::slint! {
 #[edition = "1.19"]
 import { Journey } from "journey.slint";
+export struct SettingsRect { x: int, y: int, w: int, h: int }
 export component Suggestions inherits Window {
     background:#ffffff;
     in property<string> family:"Segoe UI"; default-font-family:root.family;
@@ -30,6 +34,7 @@ export component Suggestions inherits Window {
     in property <[string]> notes;
     in property <[bool]> flags;
     in property <[string]> tabs;
+    in property <[SettingsRect]> rects;
     in property<image> wave-image;
     if screen<0:Journey {unavailable:root.unavailable;macos:root.macos;linux:root.linux;shortcut:root.shortcut;waves:root.wave-image;width:root.width;height:root.height;page:-root.screen - 1;tick:root.hover;old:root.excluded;flags:root.flags;hint:root.labels[0];clock-text:root.notes[0];date-text:root.notes[1];}
     if screen > 0 : Rectangle {
@@ -40,7 +45,16 @@ export component Suggestions inherits Window {
         if !menu:Rectangle {x:0px;y:0px;height:root.height;width:186px; background:#f3f8f6;}
         Rectangle {
             x:16px;y:18px;width:36px;height:36px;border-radius:11px;background:#dbefe7;
-            if root.macos || root.linux: Text {text:"Ö";color:#086756;font-size:21px;font-weight:600;horizontal-alignment:center;vertical-alignment:center;}
+            // Win32 joriy holat belgisini DrawIconEx orqali ustidan çizadi.
+            if root.macos || root.linux: Rectangle {
+                x:3px;y:3px;width:30px;height:30px;border-radius:6.56px;background:#08664f;
+                for eye in [49,148]: Rectangle {
+                    x:eye*30px/256;y:4.45px;width:6.91px;height:6.45px;border-radius:3.22px;background:white;
+                }
+                Path { x:6.56px;y:14.77px;width:16.88px;height:7.73px;fill:white;
+                    commands:"M56 126H88C92 172 161 172 168 126H200C192 213 62 214 56 126Z";
+                }
+            }
         }
         Text {x:62px;y:15px;text:parent.menu ? "Yangi Klaviyatura" : "Klaviatura";font-size:15px;font-weight:600;color:#172e2a;}
         Text {x:62px;y:36px;text:root.unavailable ? "Ruxsat kerak" : root.flags[0] ? root.excluded ? "Istisno" : "Faol" : "Öçirilgan";font-size:13px;color:root.unavailable ? #9c3d38 : (root.flags[0] && !root.excluded) ? #086756 : #667976;}
@@ -48,16 +62,18 @@ export component Suggestions inherits Window {
         if !menu: Rectangle {x:186px;width:1px;height:root.height;background:#dce5e1;}
         for tab[j] in root.tabs: Rectangle {
             visible:root.screen>1;
-            x:12px;y:83px + j*46px;width:162px;height:40px;border-radius:9px;
+            property<SettingsRect> bounds:root.rects[j+10];
+            x:bounds.x*1px;y:bounds.y*1px;width:bounds.w*1px;height:bounds.h*1px;border-radius:9px;
             background:root.hover==j+10 ? #c9e7dd : root.screen==j+2 ? #dbefe7 : transparent;
             Text {x:14px;text:tab;font-size:14px;font-weight:root.screen==j+2 ? 600 : 400;color:root.screen==j+2 ? #086756 : #425b56;vertical-alignment:center;}
         }
         if !menu:Text{x:24px;y:359px;text:"Desktop   ·   "+root.version;font-size:12px;color:#637b75;}
         Rectangle {x:parent.left + 16px;y:70px;width:parent.width - parent.left - 32px;height:1px;background:#dce5e1;}
         for label[i] in root.labels: Rectangle {
-            property<bool> compact: !parent.menu && root.labels.length > 3;
-            x:parent.left+8px;y:76px+i*(parent.menu ? 45px : compact ? 60px : 72px);
-            width:parent.width - parent.left - 16px;height:parent.menu ? 44px : compact ? 58px : 70px;
+            property<SettingsRect> bounds:root.rects[i];
+            property<bool> compact: !parent.menu && bounds.h < 60;
+            x:parent.menu ? 8px : bounds.x*1px;y:parent.menu ? 76px+i*45px : bounds.y*1px;
+            width:parent.menu ? parent.width - 16px : bounds.w*1px;height:parent.menu ? 44px : bounds.h*1px;
             background:root.hover==i ? #eff6f3 : transparent;border-radius:9px;
             Text {x:14px;y:root.screen==1 ? 11px : compact ? 8px : 12px;width:parent.width - 80px;overflow:elide;text:label;color:root.screen==1 && i==3 ? #9c3d38 : #172e2a;font-size:15px;font-weight:root.screen==1 ? 400 : 600;}
             if root.screen>1:Text{x:14px;y:compact ? 31px : 36px;width:parent.width - 80px;overflow:elide;text:root.notes[i];font-size:13px;color:#596b69;}
@@ -70,9 +86,11 @@ export component Suggestions inherits Window {
         }
         if menu:Rectangle{x:16px;y:165px;height:1px;width:parent.width - 32px;background:#dce5e1;}
         if root.screen==4:Rectangle{
-            x:208px;y:326px;width:422px;height:48px;border-radius:10px;background:#f3f8f6;
+            x:root.rects[7].x*1px;y:root.rects[7].y*1px;
+            width:(root.rects[9].x + root.rects[9].w - root.rects[7].x)*1px;height:root.rects[7].h*1px;border-radius:10px;background:#f3f8f6;
             for title[k] in ["↻   Röyxatni yangilaş","‹  Oldingi","Keyingi  ›"]:Rectangle{
-                x:k==0 ? 0px : k==1 ? 210px : 313px;width:k==0 ? 210px : 103px;height:48px;
+                property<SettingsRect> bounds:root.rects[k+7];
+                x:bounds.x*1px - parent.x;width:bounds.w*1px;height:bounds.h*1px;
                 border-radius:10px;background:root.hover==7+k ? #dbefe7 : transparent;
                 Text{text:title;font-size:14px;color:#086756;horizontal-alignment:center;vertical-alignment:center;}
             }
@@ -208,40 +226,44 @@ pub fn render_settings(view: &SettingsView<'_>, scale: u8) -> Vec<u8> {
 
 /// Besh bo‘limli sozlamalar oynasini ko‘rsatilgan operatsion tizim yorliqlari bilan chizadi.
 pub fn render_settings_for_os(view: &SettingsView<'_>, os: TargetOs, scale: u8) -> Vec<u8> {
-    render(660, 396, scale, |ui| {
-        ui.set_macos(matches!(os, TargetOs::MacOs));
-        ui.set_linux(matches!(os, TargetOs::Linux));
-        ui.set_screen(2 + i32::from(view.screen.min(4)));
-        ui.set_hover(view.hover);
-        ui.set_unavailable(view.unavailable);
-        ui.set_excluded(view.excluded);
-        ui.set_version(view.version.into());
-        ui.set_shortcut(shortcut_label_for_os(os).into());
-        ui.set_tabs(strings(&[
-            "Umumiy",
-            "Yoziş",
-            "Ilovalar",
-            "Maxfiylik",
-            "Haqida",
-        ]));
-        ui.set_labels(slint::ModelRc::new(slint::VecModel::from(
-            view.rows
-                .iter()
-                .map(|r| slint::SharedString::from(r.label))
-                .collect::<Vec<_>>(),
-        )));
-        ui.set_notes(slint::ModelRc::new(slint::VecModel::from(
-            view.rows
-                .iter()
-                .map(|r| slint::SharedString::from(r.note))
-                .collect::<Vec<_>>(),
-        )));
-        ui.set_flags(slint::ModelRc::new(slint::VecModel::from(
-            std::iter::once(view.power)
-                .chain(view.rows.iter().map(|r| r.checked))
-                .collect::<Vec<_>>(),
-        )));
+    render(SETTINGS_WIDTH as u32, SETTINGS_HEIGHT as u32, scale, |ui| {
+        configure_settings(ui, view, os)
     })
+}
+
+/// Windows kasrli masshtabni saqlashi uchun o‘z Slint oynasiga shu ko‘rinishni o‘rnatadi.
+pub fn configure_settings(ui: &Suggestions, view: &SettingsView<'_>, os: TargetOs) {
+    ui.set_rects(slint::ModelRc::new(slint::VecModel::from(
+        (0..=14)
+            .map(|id| settings_rect(view.screen.min(4), id))
+            .collect::<Vec<_>>(),
+    )));
+    ui.set_macos(matches!(os, TargetOs::MacOs));
+    ui.set_linux(matches!(os, TargetOs::Linux));
+    ui.set_screen(2 + i32::from(view.screen.min(4)));
+    ui.set_hover(view.hover);
+    ui.set_unavailable(view.unavailable);
+    ui.set_excluded(view.excluded);
+    ui.set_version(view.version.into());
+    ui.set_shortcut(shortcut_label_for_os(os).into());
+    ui.set_tabs(strings(&SETTINGS_TABS));
+    ui.set_labels(slint::ModelRc::new(slint::VecModel::from(
+        view.rows
+            .iter()
+            .map(|r| slint::SharedString::from(r.label))
+            .collect::<Vec<_>>(),
+    )));
+    ui.set_notes(slint::ModelRc::new(slint::VecModel::from(
+        view.rows
+            .iter()
+            .map(|r| slint::SharedString::from(r.note))
+            .collect::<Vec<_>>(),
+    )));
+    ui.set_flags(slint::ModelRc::new(slint::VecModel::from(
+        std::iter::once(view.power)
+            .chain(view.rows.iter().map(|r| r.checked))
+            .collect::<Vec<_>>(),
+    )));
 }
 
 /// Tray (menyu satri) ochiladigan kartasi (`screen == 1`, `306 × 266`) uchun holat —
@@ -284,11 +306,7 @@ pub fn render_tray_menu(view: &TrayMenuView, scale: u8) -> Vec<u8> {
         ]));
         ui.set_notes(strings(&["Barça ilovalarda yoqiş", suggest_note, "", ""]));
         ui.set_flags(slint::ModelRc::new(slint::VecModel::from(vec![
-            view.power,
-            view.power,
-            suggest_on,
-            false,
-            false,
+            view.power, view.power, suggest_on, false, false,
         ])));
     })
 }
@@ -869,7 +887,13 @@ fn status_subtitle_color_respects_unavailable_and_excluded() {
         })
     };
     let active = render_settings(&base, 1);
-    let excluded = render_settings(&SettingsView { excluded: true, ..base }, 1);
+    let excluded = render_settings(
+        &SettingsView {
+            excluded: true,
+            ..base
+        },
+        1,
+    );
     let unavailable = render_settings(
         &SettingsView {
             unavailable: true,
@@ -877,7 +901,10 @@ fn status_subtitle_color_respects_unavailable_and_excluded() {
         },
         1,
     );
-    assert!(subtitle_has_green(&active), "Faol holat yashil bo'lishi kerak");
+    assert!(
+        subtitle_has_green(&active),
+        "Faol holat yashil bo'lishi kerak"
+    );
     assert!(
         !subtitle_has_green(&excluded),
         "Istisno holati faol yashil rangda chizilmasligi kerak"
@@ -921,6 +948,15 @@ fn tray_menu_frame_renders_dimensions_and_hover() {
     let retina = render_tray_menu(&base, 2);
     assert_eq!(idle.len(), 306 * 266 * 3);
     assert_eq!(retina.len(), (306 * 2) * (266 * 2) * 3);
+    for (rgb, scale) in [(&idle, 1), (&retina, 2)] {
+        let pixel = |x: usize, y: usize| {
+            let start = (y * 306 * scale + x) * scale * 3;
+            &rgb[start..start + 3]
+        };
+        assert_eq!(pixel(34, 28), [8, 102, 79]);
+        assert_eq!(pixel(28, 28), [255; 3]);
+        assert_eq!(pixel(34, 41), [255; 3]);
+    }
     assert_ne!(idle, hovered);
     assert_ne!(idle, no_dict);
 }

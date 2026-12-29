@@ -77,7 +77,39 @@ pub struct CSettingsRow {
     pub checked: bool,
 }
 
-/// To‘rt bo‘limli sozlamalar oynasini AppKit ajratgan RGB buferiga chizadi.
+#[cfg(target_os = "macos")]
+#[no_mangle]
+pub extern "C" fn yk_settings_hit(input: yk_desktop_ui::SettingsInput, x: i32, y: i32) -> i32 {
+    input.hit(x, y)
+}
+
+#[cfg(target_os = "macos")]
+#[no_mangle]
+pub extern "C" fn yk_settings_next(
+    input: yk_desktop_ui::SettingsInput,
+    current: i32,
+    backwards: bool,
+) -> i32 {
+    // AppKit bo‘limlarni Tab va yon o‘qlar bilan alohida tanlaydi.
+    let mut items: Vec<_> = input.targets().filter(|&id| id < 10).collect();
+    if backwards {
+        items.reverse();
+    }
+    let next = items
+        .iter()
+        .position(|&id| id == current)
+        .map_or(0, |i| i + 1);
+    items.get(next).or(items.first()).copied().unwrap_or(-1)
+}
+
+#[cfg(target_os = "macos")]
+#[no_mangle]
+pub static YK_SETTINGS_WIDTH: i32 = yk_desktop_ui::SETTINGS_WIDTH;
+#[cfg(target_os = "macos")]
+#[no_mangle]
+pub static YK_SETTINGS_HEIGHT: i32 = yk_desktop_ui::SETTINGS_HEIGHT;
+
+/// Tasvir chaqiruvdan keyin ham kerak bo‘lgani uchun RGB buferini AppKit boshqaradi.
 ///
 /// # Safety
 /// `rows` `row_count` ta yaroqli `CSettingsRow` elementiga ishora qilishi (yoki `row_count == 0`),
@@ -291,6 +323,23 @@ mod ffi_tests {
     use std::ffi::CString;
 
     #[test]
+    fn journey_autostart_only_affects_the_preferences_page() {
+        fn frame(page: u8, bits: u16) -> Vec<u8> {
+            let mut rgb = vec![0; 800 * 520 * 3];
+            // SAFETY: Bir o‘lchamli RGB kadr uchun to‘liq bufer ajratilgan.
+            unsafe { yk_journey_frame(page, 2000, bits, -1, 1, rgb.as_mut_ptr(), rgb.len()) };
+            rgb
+        }
+        for page in 0..=4 {
+            let off = frame(page, 1);
+            let on = frame(page, 1 | (1 << 8));
+            assert!(off.iter().any(|&v| v != 0));
+            assert_eq!(off != on, page == 3);
+        }
+        yk_release_intro();
+    }
+
+    #[test]
     fn structured_popup_frame_renders_tab_and_enter_selection() {
         let w0 = CString::new("özbek").unwrap();
         let w1 = CString::new("özbekiston").unwrap();
@@ -400,7 +449,22 @@ mod ffi_tests {
     }
 
     #[test]
-    fn render_settings_ffi_draws_all_four_tabs() {
+    fn settings_input_skips_unavailable_rows_and_reaches_pagination() {
+        let input = yk_desktop_ui::SettingsInput {
+            tab: 1,
+            apps: 0,
+            dictionary: false,
+            model: true,
+        };
+        assert_eq!(yk_settings_hit(input, 300, 90), -1);
+        assert_eq!(yk_settings_next(input, -1, false), 1);
+        let apps = yk_desktop_ui::SettingsInput { tab: 2, ..input };
+        assert_eq!(yk_settings_next(apps, -1, true), 9);
+        assert_eq!(yk_settings_next(apps, 9, false), 7);
+    }
+
+    #[test]
+    fn render_settings_ffi_draws_all_five_tabs() {
         let label = CString::new("Klaviatura").unwrap();
         let note = CString::new("Barcha ilovalarda yoqiş").unwrap();
         let rows = [CSettingsRow {
@@ -410,7 +474,7 @@ mod ffi_tests {
         }];
         let expected_len = 660 * 396 * 3;
         let mut frames = Vec::new();
-        for screen in 0..4u8 {
+        for screen in 0..5u8 {
             let mut buf = vec![0u8; expected_len];
             // SAFETY: `rows` va `buf` joriy stekda yaroqli.
             let ok = unsafe {
@@ -433,6 +497,7 @@ mod ffi_tests {
         assert_ne!(frames[0], frames[1]);
         assert_ne!(frames[1], frames[2]);
         assert_ne!(frames[2], frames[3]);
+        assert_ne!(frames[3], frames[4]);
     }
 
     #[test]

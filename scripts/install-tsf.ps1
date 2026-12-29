@@ -15,6 +15,7 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 }
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+. (Join-Path $PSScriptRoot 'model-data.ps1')
 $bundledDll = Join-Path $PSScriptRoot 'yangi_klaviyatura_tsf.dll'
 if (Test-Path $bundledDll) {
     $srcOutDir = $PSScriptRoot
@@ -34,7 +35,7 @@ if (-not (Test-Path $srcDll)) {
 }
 
 $srcDataDir = Join-Path $srcOutDir 'data'
-if (-not (Test-Path (Join-Path $srcDataDir 'model.bin'))) {
+if (-not (Test-KeyboardModel $srcDataDir)) {
     $srcDataDir = Join-Path $repoRoot 'target\release\data'
 }
 
@@ -50,12 +51,11 @@ if (Test-Path $dstDll) {
 }
 Copy-Item -Force $srcDll $dstDll
 
-if (Test-Path (Join-Path $srcDataDir 'model.bin')) {
+if (Test-KeyboardModel $srcDataDir) {
     $dstDataDir = Join-Path $InstallDir 'data'
-    New-Item -ItemType Directory -Force -Path $dstDataDir | Out-Null
-    Copy-Item -Force -Path (Join-Path $srcDataDir '*') -Destination $dstDataDir
+    Copy-KeyboardData $srcDataDir $dstDataDir
 } else {
-    Write-Warning "data/model.bin topilmadi — faqat aniq qoidalar (o'->ö, g'->ğ) ishlaydi."
+    Write-Warning "model.bin yoki model.ykmm topilmadi — faqat aniq qoidalar (o'->ö, g'->ğ) ishlaydi."
 }
 
 # Windows 11 Notepad / UWP / AppContainer ilovalari DLL va data/ ni o'qiy olishi uchun.

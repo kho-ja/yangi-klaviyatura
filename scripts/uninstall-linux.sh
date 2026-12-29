@@ -11,6 +11,8 @@ systemctl --user daemon-reload 2>/dev/null || true
 # Remove autostart, desktop entry, config, data/assets, and binary
 rm -f "$HOME/.config/autostart/yangi-klaviyatura.desktop"
 rm -f "$HOME/.local/share/applications/yangi-klaviyatura.desktop"
+rm -f "$HOME/.local/share/icons/hicolor/scalable/apps/yangi-klaviyatura.svg"
+rm -f "$HOME/.local/share/pixmaps/yangi-klaviyatura.png"
 rm -rf "$HOME/.config/yangi-klaviyatura"
 rm -rf "$HOME/.local/share/yangi-klaviyatura"
 rm -f "$HOME/.local/bin/yangi-klaviyatura-linux"

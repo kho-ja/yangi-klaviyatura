@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>Yangi Klaviyatura</title>
+  <rect width="256" height="256" rx="56" fill="#08664f"/>
+  <g fill="white">
+    <ellipse cx="78.5" cy="65.5" rx="29.5" ry="27.5"/>
+    <ellipse cx="177.5" cy="65.5" rx="29.5" ry="27.5"/>
+    <path d="M56 126H88C92 172 161 172 168 126H200C192 213 62 214 56 126Z"/>
+  </g>
+</svg>

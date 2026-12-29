@@ -1,46 +1,40 @@
-# Yangi o'zbek klaviaturasi
+# Yangi Klaviyatura
 
-Foydalanuvchi eski yozuvda yozadi (`o'zbek`, `g'isht`, `shahar`), tizim uni darhol yangi alifboga o'giradi (`özbek`, `ğişt`, `şahar`) — Windows, macOS va Linux (Wayland bilan) da, keyin Android/iOS.
+Odatdagidek `G'isht o'zbekcha` deb yozing. Natija — **Ğişt özbekça**. So‘z takliflari kompyuteringizdagi lug‘atdan olinadi va internetsiz ham ishlaydi.
 
-2026-yil 21-oktabrdagi qonunga mos: yangi alifbo kuchga kirishidan (2027-04-22) oldin ishlatishga tayyor bo'lishi kerak.
+[![Birinçi söz — Yangi Klaviyatura v0.6.0 videosini ko‘rish](docs/assets/birinchi-soz.jpg)](https://github.com/kho-ja/yangi-klaviyatura/blob/main/docs/assets/birinchi-soz.mp4)
 
-## O'rnatish (Windows, macOS, Linux)
+[▶ Birinçi söz](https://github.com/kho-ja/yangi-klaviyatura/blob/main/docs/assets/birinchi-soz.mp4) · 1 daqiqa 12 soniya · O‘zbekcha ovoz va [subtitrlar](docs/assets/birinchi-soz.uz.srt)
 
-**[Eng so'nggi versiyani yuklab oling (GitHub Releases)](https://github.com/kho-ja/yangi-klaviyatura/releases/latest)**
+## O‘rnatish
 
-Windows Desktop Preview
+**[GitHub Releases’dan yuklab oling](https://github.com/kho-ja/yangi-klaviyatura/releases/latest)** va tizimingizga mos paketni tanlang.
 
-<a href="https://slint.dev/"><img src="docs/assets/made-with-slint.png" alt="Made with Slint" width="212"></a>
+| Tizim | Paket | Keyingi qadam |
+|---|---|---|
+| [Windows 10/11 · Desktop Preview](docs/install-windows.md) | `Yangi-Klaviyatura-Desktop-Preview-<versiya>.exe` | Start menyusidan ilovani oching. Windows’ga o‘zbek tilini qo‘shish shart emas. |
+| [Windows 10/11 · TSF](docs/install-windows.md) | `Yangi-Ozbek-Klaviaturasi-<versiya>-Setup.exe` | **Uzbek (Latin)** tilini qo‘shing va `Win + Space` orqali **O'zbek (Yangi)** ni tanlang. |
+| [macOS · Apple Silicon](docs/install-macos.md) | `Yangi-Ozbek-Klaviaturasi-<versiya>-macos-aarch64.pkg` | **System Settings → Privacy & Security → Accessibility** bo‘limida ilovaga ruxsat bering. |
+| [Linux · x86_64](docs/install-linux.md) | `yangi-klaviyatura_<versiya>_amd64.deb` yoki `yangi-klaviyatura-<versiya>-linux-x86_64.tar.gz` arxivi | Debian va Ubuntu’da `.deb` paketini tanlang. `input` guruhiga yangi qo‘shilgan bo‘lsangiz, tizimdan chiqib qayta kiring. |
 
-### Windows 10 / 11 (`Win + Space → O'zbek (Yangi)`)
-1. `Yangi-Ozbek-Klaviaturasi-<versiya>-Setup.exe` faylini yuklab oling va **Next → Install → Finish** bosing.
-   *(Windows SmartScreen chiqarsa: **More info → Run anyway** — ochiq manbali, hali pullik sertifikatsiz.)*
-2. Agar Windows'da **Uzbek (Latin)** qo'shilmagan bo'lsa:
-   **Settings → Time & Language → Language & region → Add a language → Uzbek (Latin)**.
-3. **`Win + Space`** bosib **`O'zbek (Yangi)`** ni tanlang.
-- **O'chirish:** **Settings → Apps → Installed apps → Yangi O'zbek Klaviaturasi → Uninstall**.
-- Batafsil: [`docs/install-windows.md`](docs/install-windows.md)
+Windows’da Desktop Preview va TSF’dan birini tanlang. Ikkalasini bir vaqtda ishlatmang.
 
-### macOS (Apple Silicon — `CGEventTap`)
-- **Eng oson yo'l (Gatekeeper ogohlantirishisiz, 1 qator):**
-  ```bash
-  curl -fsSL https://raw.githubusercontent.com/kho-ja/yangi-klaviyatura/main/scripts/get.sh | bash
-  ```
-- **Yoki `.pkg` faylini brauzerdan yuklab:** `Yangi-Ozbek-Klaviaturasi-<versiya>-macos-aarch64.pkg` ni ikki marta bosing.
-  - *macOS Gatekeeper "could not be verified / 検証できませんでした" oynasini chiqarsa:* **Done (完了)** bosing → **System Settings → Privacy & Security** → pastda **Open Anyway (このまま開く)** bosing.
-- **macOS ruxsatlari (bir marta):**
-  1. **System Settings → Privacy & Security → Accessibility** → **`Yangi O'zbek Klaviaturasi`** ni **ON** qiling *(ro'yxatda yo'q bo'lsa `+` bosib **Applications** papkasidan tanlang)*.
-  2. **System Settings → Privacy & Security → Input Monitoring** → agar **`Yangi O'zbek Klaviaturasi`** ko'rinsa, uni ham **ON** qiling.
-  3. Ruxsat yoqilgach **2 soniya** ichida klaviatura o'zi avtomatik faollashadi.
-- Yoqib-o'chirish: **`Ctrl + Option + Y`** | Yozuvni almashtirish: **`Ctrl + Option + L`** | Batafsil: [`docs/install-macos.md`](docs/install-macos.md)
+## Birinchi xabaringiz
 
-### Linux (`evdev + uinput`, Wayland & X11)
-- **Ubuntu / Debian / Mint:** `yangi-klaviyatura_<versiya>_amd64.deb` faylini yuklab olib ikki marta bosing (yoki `sudo apt install ./yangi-klaviyatura_*.deb`).
-- **Istalgan Linux (yoki macOS) — 1 qatorli buyruq:**
-  ```bash
-  curl -fsSL https://raw.githubusercontent.com/kho-ja/yangi-klaviyatura/main/scripts/get.sh | bash
-  ```
-- Yoqib-o'chirish: **`Ctrl + Alt + Y`** | Batafsil: [`docs/install-linux.md`](docs/install-linux.md)
+Desktop Preview, macOS yoki Linux’da [menyu belgisini](docs/identity.md) bosing. **Klaviatura** va **Söz takliflari** yoqilganini tekshiring.
+
+1. Yangi alifbo rejimida `ozb` yozing. Birinchi taklif **özbekiston** bo‘lsa, uni `Tab` bilan qabul qiling.
+2. `choyx` yozing. Ro‘yxatdagi beshta taklifdan **çoyxonada** so‘zini ↓ bilan tanlang va `Enter` bosing. Takliflarni yopish uchun `Esc` bosing.
+
+<p>
+  <img src="docs/assets/tray-active.png" width="306" alt="Klaviatura va so‘z takliflari yoqilgan menyu">
+  <img src="docs/assets/popup-choyx-4.png" width="282" alt="Beshta taklifdan çoyxonada tanlangan">
+</p>
+
+| Amal | Windows Desktop Preview va Linux | macOS |
+|---|---|---|
+| Klaviaturani yoqish yoki o‘chirish | `Ctrl + Alt + Y` | `Ctrl + Option + Y` |
+| Yangi alifbo va eski yozuv o‘rtasida almashish | `Ctrl + Alt + L` | `Ctrl + Option + L` |
 
 ### Yozish misollari
 - `o'zbek` → `özbek`, `g'alaba` → `ğalaba` (darhol)
@@ -57,7 +51,7 @@ Ikki qatlam:
 
 `sh`/`ch` uchun zaxira — sozlanuvchi **shift-qoida** (Savodxon uslubida).
 
-Yoqib-o'chirish: **`Ctrl+Alt+Y`** (Windows/Linux) yoki **`Ctrl+Option+Y`** (macOS) hamda tray / menu bar ikonkasi. Yangi alifbo va eski yozuv o'rtasida almashtirish: **`Ctrl+Alt+L`** (Windows) yoki **`Ctrl+Option+L`** (macOS).
+<a href="https://slint.dev/"><img src="docs/assets/made-with-slint.png" alt="Made with Slint" width="212"></a>
 
 ## Hozirgi holat
 
@@ -66,7 +60,7 @@ Yoqib-o'chirish: **`Ctrl+Alt+Y`** (Windows/Linux) yoki **`Ctrl+Option+Y`** (macO
 | Core: aniq qoidalar (`o'`→`ö`, `g'`→`ğ`) | ✅ `crates/core` — testlangan |
 | Model: lug'at + bigram, so'z chegarasida | ✅ `crates/engine` — **precision 99.97%**, 4.53 MiB, 5.3 µs/so'z |
 | Windows TSF klaviatura (`Win+Space → O'zbek (Yangi)`) | ✅ `native/tsf` — to'liq model + lug'at + `sh`/`ch` + Backspace undo |
-| Windows daemon (hook, zaxira) | ✅ `crates/daemon-windows` |
+| Windows Desktop Preview | ✅ `crates/daemon-windows` |
 | macOS daemon (`CGEventTap`) | ✅ `crates/daemon-macos` — [`docs/install-macos.md`](docs/install-macos.md) |
 | Linux daemon (`evdev` + `uinput`, Wayland & X11) | ✅ `crates/daemon-linux` — [`docs/install-linux.md`](docs/install-linux.md) |
 | Android / iOS | ⏳ (2027+) |
@@ -82,7 +76,7 @@ yangi-klaviyatura/
 │   ├── core/             ← aniq qoidalar (o'→ö, g'→ğ) — OS'siz, hamma platforma uchun
 │   ├── engine/           ← yadro + model + C-ABI: so'z chegarasida to'g'rilash
 │   ├── daemon-common/    ← OS'siz daemon qaror mantiqi, sozlamalar va CLI
-│   ├── daemon-windows/   ← Windows hook qatlami (WH_KEYBOARD_LL, zaxira)
+│   ├── daemon-windows/   ← Windows Desktop Preview (WH_KEYBOARD_LL)
 │   ├── daemon-macos/     ← macOS daemon (CGEventTap, Ctrl+Option+Y)
 │   ├── daemon-linux/     ← Linux daemon (evdev + uinput, Wayland va X11)
 │   └── spike/            ← offline model baholash (spike, throwaway)

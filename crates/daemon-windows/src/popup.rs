@@ -1,6 +1,7 @@
 //! Fokusni olmaydigan taklif oynasi. Matn faqat joriy so'z uchun saqlanadi.
 use crate::caret::Placement;
-use crate::{completion::Dictionary, inject};
+use crate::completion::{Dictionary, Selection, SuggestionAction, SuggestionKey, PAGE_SIZE};
+use crate::inject;
 use std::{
     cell::{Cell, RefCell},
     path::Path,
@@ -14,7 +15,7 @@ use windows::{
         UI::{HiDpi::*, WindowsAndMessaging::*},
     },
 };
-const VISIBLE: usize = 5;
+use yangi_klaviyatura_core::Output;
 const ROW: i32 = 38;
 fn px(n: i32) -> i32 {
     (n * DPI.get() + 48) / 96
@@ -24,8 +25,7 @@ const WIDTH: i32 = 282;
 struct List {
     prefix: String,
     words: Vec<String>,
-    selected: usize,
-    navigated: bool,
+    selection: Selection,
     anchor: Option<(HWND, Placement)>,
     strip: bool,
     columns: usize,
@@ -33,11 +33,24 @@ struct List {
     before_edit: Option<(HWND, i32, i32)>,
 }
 impl List {
+    fn capacity(&self) -> usize {
+        if self.strip {
+            self.columns
+        } else {
+            PAGE_SIZE
+        }
+    }
+
     fn visible(&self) -> std::ops::Range<usize> {
-        let capacity = if self.strip { self.columns } else { VISIBLE };
-        let count = capacity.min(self.words.len());
-        let start = (self.selected + 1).saturating_sub(count);
-        start..start + count
+        self.selection.visible(self.words.len(), self.capacity())
+    }
+
+    fn key(&mut self, key: SuggestionKey) -> SuggestionAction {
+        let action = self.selection.key(key, &self.words, &self.prefix);
+        if let SuggestionAction::Navigate(selection) = action {
+            self.selection = selection;
+        }
+        action
     }
 }
 thread_local! {
@@ -242,9 +255,14 @@ pub fn before(vk: u32, modified: bool) -> bool {
         reset();
         return false;
     }
-    if !matches!(vk, 38 | 40 | 9 | 13 | 27) {
-        return false;
-    }
+    let key = match vk {
+        38 => SuggestionKey::Up,
+        40 => SuggestionKey::Down,
+        9 => SuggestionKey::Tab,
+        13 => SuggestionKey::Enter,
+        27 => SuggestionKey::Escape,
+        _ => return false,
+    };
     if Some(anchor) != target() {
         if matches!(vk, 9 | 13) {
             cancel();
@@ -253,32 +271,33 @@ pub fn before(vk: u32, modified: bool) -> bool {
         }
         return false;
     }
-    match vk {
-        38 | 40 => {
-            LIST.with(|l| {
-                let mut l = l.borrow_mut();
-                l.navigated = true;
-                let n = l.words.len();
-                l.selected = (l.selected + if vk == 38 { n - 1 } else { 1 }) % n;
-            });
+    match LIST.with_borrow_mut(|l| l.key(key)) {
+        SuggestionAction::Navigate(_) => {
             redraw();
             true
         }
-        13 if !LIST.with(|l| l.borrow().navigated) => {
-            // Foydalanuvchi taklif tanlamagan: Enter matnga o'tib, so'z chegarasi
-            // konvertatsiyasini ishga tushirishi uchun yadro buferini saqlaymiz.
+        SuggestionAction::PassThrough => {
+            // Enter so'z chegarasi sifatida yadroga yetishi uchun buferni saqlaymiz.
             cancel();
             false
         }
-        9 | 13 => accept(None),
-        27 => {
+        SuggestionAction::Accept(output) => accept(output),
+        SuggestionAction::Dismiss => {
             reset();
             true
         }
-        _ => false,
     }
 }
-fn accept(row: Option<usize>) -> bool {
+fn accept_visible(index: usize) {
+    let output = LIST.with_borrow(|l| {
+        l.selection
+            .accept_visible(&l.words, l.capacity(), index, &l.prefix)
+    });
+    if let Some(output) = output {
+        accept(output);
+    }
+}
+fn accept(output: Output) -> bool {
     if !crate::caret::permitted() {
         reset();
         return false;
@@ -287,15 +306,7 @@ fn accept(row: Option<usize>) -> bool {
         reset();
         return false;
     }
-    let choice = LIST.with(|l| {
-        let l = l.borrow();
-        Some((
-            l.anchor?,
-            l.prefix.clone(),
-            l.words.get(row.unwrap_or(l.selected))?.clone(),
-        ))
-    });
-    let Some((anchor, prefix, word)) = choice else {
+    let Some(anchor) = LIST.with_borrow(|l| l.anchor) else {
         return false;
     };
     if Some(anchor) != target() {
@@ -303,11 +314,7 @@ fn accept(row: Option<usize>) -> bool {
         return false;
     }
     reset();
-    let (remove, replacement) = crate::completion::commit_diff(&prefix, &word);
-    let result = inject::send(&[yangi_klaviyatura_core::Output::Replace {
-        delete_before: remove,
-        text: replacement,
-    }]);
+    let result = inject::send(&[output]);
     if crate::indicator::set_failed(result != inject::Delivery::Complete) {
         #[cfg(feature = "desktop")]
         crate::hook::refresh_icon();
@@ -355,8 +362,7 @@ pub fn typed(vk: u32, ch: Option<char>, prefix: &str) {
         l.prefix = prefix;
         l.anchor = None;
         l.pending = Some(std::time::Instant::now());
-        l.selected = 0;
-        l.navigated = false;
+        l.selection = Selection::default();
     });
     crate::caret::typed();
     // SAFETY: taymer dasturga harfni qabul qilish uchun vaqt beradi.
@@ -459,7 +465,7 @@ fn refresh(from_timer: bool) {
             d.get()
                 .map_or_else(Vec::new, |dict| dict.words(&l.prefix, old()))
         });
-        l.words.len().min(VISIBLE) as i32
+        l.words.len().min(PAGE_SIZE) as i32
     });
     if n == 0 {
         hide();
@@ -583,9 +589,13 @@ fn scrolling_rows() {
         ..Default::default()
     };
     assert_eq!(list.visible(), 0..5);
-    list.selected = 5;
+    for _ in 0..5 {
+        list.key(SuggestionKey::Down);
+    }
     assert_eq!(list.visible(), 1..6);
-    list.selected = 11;
+    for _ in 0..6 {
+        list.key(SuggestionKey::Down);
+    }
     assert_eq!(list.visible(), 7..12);
     assert_eq!(list.visible().nth(5), None);
 }
@@ -598,7 +608,7 @@ fn strip_clicks() {
         ..Default::default()
     };
     assert_eq!(list.visible(), 0..3);
-    list.selected = 4;
+    list.key(SuggestionKey::Up);
     assert_eq!(list.visible(), 2..5);
     for n in 1..=5 {
         for i in 0..n {
@@ -626,14 +636,11 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
                     let x = lp.0 as i16 as i32;
                     let visible = LIST.with(|l| l.borrow().visible());
                     if let Some(index) = strip_index(x, rect.right, px(5), visible.len()) {
-                        accept(Some(visible.start + index));
+                        accept_visible(index);
                     }
                 }
             } else if y >= 0 && !LIST.with(|l| l.borrow().strip) {
-                let row = LIST.with_borrow(|l| l.visible().nth((y / ROW) as usize));
-                if row.is_some() {
-                    accept(row);
-                }
+                accept_visible((y / ROW) as usize);
             }
             return LRESULT(0);
         }
@@ -657,12 +664,12 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             };
             LIST.with(|l| {
                 let list = l.borrow();
-                let visible = list.visible();
+                let (page, selected) = list.selection.page(&list.words, list.capacity());
                 crate::panel::frame(
                     (width, height, DPI.get()),
-                    &list.words[visible.clone()],
-                    list.selected.saturating_sub(visible.start),
-                    list.navigated,
+                    page,
+                    selected.unwrap_or(0),
+                    selected.is_some(),
                     list.strip,
                     |pixels| {
                         // SAFETY: har piksel 32 bit, qator uzunligi biWidth bilan bir xil.
@@ -747,7 +754,7 @@ mod tests {
                 assert!(before(38, false));
             }
             assert!(before(40, false));
-            assert_eq!(LIST.with(|l| l.borrow().selected), 1);
+            assert_eq!(LIST.with(|l| l.borrow().selection.index()), 1);
             assert!(before(38, false));
             assert!(before(27, false));
             assert!(!before(9, false));
@@ -929,7 +936,7 @@ fn timed_suggestions() {
     if std::env::var_os("YK_TEST_NO_RECT").is_some() {
         assert!(LIST.with(|l| l.borrow().strip));
         assert!(before(40, false));
-        assert_eq!(LIST.with(|l| l.borrow().selected), 1);
+        assert_eq!(LIST.with(|l| l.borrow().selection.index()), 1);
         // SAFETY: faqat sinov oynasi va tegishli monitor chegaralari olinadi.
         unsafe {
             let mut bounds = RECT::default();
@@ -954,5 +961,10 @@ fn timed_suggestions() {
 
 #[cfg(all(test, feature = "desktop"))]
 pub fn selection_for_test() -> Option<(usize, String)> {
-    LIST.with_borrow(|list| Some((list.selected, list.words.get(list.selected)?.clone())))
+    LIST.with_borrow(|list| {
+        Some((
+            list.selection.index(),
+            list.words.get(list.selection.index())?.clone(),
+        ))
+    })
 }

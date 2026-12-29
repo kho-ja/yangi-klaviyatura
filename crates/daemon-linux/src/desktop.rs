@@ -4,7 +4,7 @@
 
 use std::time::{Duration, Instant};
 
-use crate::completion::{commit_diff, Dictionary};
+use crate::completion::{Dictionary, Selection, SuggestionAction, SuggestionKey, PAGE_SIZE};
 use crate::keymap::*;
 use crate::settings::DesktopPrefs;
 use yangi_klaviyatura_core::Output;
@@ -31,10 +31,9 @@ pub struct Desktop {
     pub error: bool,
     pub fallback_summary: String,
     pub words: Vec<String>,
-    pub selected: usize,
+    selection: Selection,
     pub revision: u64,
     pub shown: Option<u64>,
-    navigated: bool,
     pending_since: Option<Instant>,
     raw: String,
     dictionary: Option<Dictionary>,
@@ -71,10 +70,9 @@ impl Desktop {
             error: false,
             fallback_summary,
             words: Vec::new(),
-            selected: 0,
+            selection: Selection::default(),
             revision: 0,
             shown: None,
-            navigated: false,
             pending_since: None,
             raw: String::new(),
             dictionary,
@@ -106,14 +104,14 @@ impl Desktop {
                 .any(|e| e.eq_ignore_ascii_case(&self.active_app))
     }
 
-    /// Faol ilova identifikatorini yangilaydi; o'zgarsa joriy so'z buferini tozalaydi.
-    pub fn set_active_app(&mut self, app_id: &str) -> bool {
+    /// Bir ilovaning boshqa maydoniga o'tilganda ham eski so'z va tanlovni unutamiz.
+    pub fn focus_changed(&mut self, app_id: &str) -> bool {
+        self.reset();
         let trimmed = app_id.trim();
-        if self.active_app.eq_ignore_ascii_case(trimmed) {
+        if trimmed.is_empty() || self.active_app.eq_ignore_ascii_case(trimmed) {
             return false;
         }
         self.active_app = trimmed.to_owned();
-        self.reset();
         true
     }
 
@@ -165,6 +163,13 @@ impl Desktop {
         true
     }
 
+    /// Panel bo'lmasa ko'rinmas taklif Tab va yo'nalish tugmalarini tutib qolmasin.
+    pub fn disable_popup(&mut self) {
+        self.dictionary = None;
+        self.has_dictionary = false;
+        self.clear();
+    }
+
     /// Joriy so'z buferi va takliflar oynasini to'liq tozalaydi.
     pub fn reset(&mut self) {
         self.state.engine.reset_word();
@@ -173,9 +178,8 @@ impl Desktop {
     }
 
     fn clear(&mut self) {
-        self.navigated = false;
         self.words.clear();
-        self.selected = 0;
+        self.selection = Selection::default();
         self.shown = None;
         self.pending_since = None;
         self.revision = self.revision.wrapping_add(1);
@@ -183,39 +187,26 @@ impl Desktop {
 
     /// Takliflar oynasi ekranda chizilganini qayd etadi.
     pub fn mark_shown(&mut self, rev: u64) {
-        self.shown = Some(rev);
         if rev == self.revision {
+            self.shown = Some(rev);
             self.pending_since = None;
         }
     }
 
-    /// Joriy ko'rinishdagi 5 tagacha taklifni va tanlangan qatorning nisbiy indeksini qaytaradi.
-    ///
-    /// Windows va macOS bilan bir xil siljiydigan oyna (`(selected + 1).saturating_sub(count)`)
-    /// ishlatiladi. Foydalanuvchi strelka bilan yurmaganida `None` (`Tab` belgisi), yurganda esa
-    /// `Some(rel)` (`Enter` belgisi) qaytadi.
     pub fn visible_page(&self) -> (&[String], Option<usize>) {
-        const PAGE: usize = 5;
-        if self.words.is_empty() {
-            return (&[], None);
-        }
-        let count = PAGE.min(self.words.len());
-        let selected = self.selected.min(self.words.len() - 1);
-        let start = (selected + 1).saturating_sub(count);
-        let rel = self.navigated.then_some(selected - start);
-        (&self.words[start..start + count], rel)
+        self.selection.page(&self.words, PAGE_SIZE)
     }
 
-    /// Ko'rinib turgan oynadagi `index` (0..5) taklifni sichqoncha bosishi bilan qabul qiladi.
-    pub fn accept_visible(&mut self, index: usize) -> Option<Vec<Output>> {
-        let (page, _) = self.visible_page();
-        let word = page.get(index)?.clone();
-        let (delete_before, text) = commit_diff(self.prefix(), &word);
+    /// GTK oldingi sahifani hali chizayotgan paytdagi bosish yangi so'zni kiritmasin.
+    pub fn accept_visible(&mut self, rev: u64, index: usize) -> Option<Vec<Output>> {
+        if rev != self.revision {
+            return None;
+        }
+        let output = self
+            .selection
+            .accept_visible(&self.words, PAGE_SIZE, index, self.prefix())?;
         self.reset();
-        Some(vec![Output::Replace {
-            delete_before,
-            text,
-        }])
+        Some(vec![output])
     }
 
     /// Joriy rejimdagi (yangi alifbo yoki eski yozuv) faol so'z prefiksini qaytaradi.
@@ -281,29 +272,33 @@ impl Desktop {
             return Action::PassThrough;
         }
         if !event.shift && self.popup_ready() {
-            match code {
-                KEY_UP | KEY_DOWN => {
-                    self.navigated = true;
-                    let n = self.words.len();
-                    self.selected = (self.selected + if code == KEY_UP { n - 1 } else { 1 }) % n;
-                    return Action::Execute(vec![]);
+            let key = match code {
+                KEY_UP => Some(SuggestionKey::Up),
+                KEY_DOWN => Some(SuggestionKey::Down),
+                KEY_TAB => Some(SuggestionKey::Tab),
+                KEY_ENTER | KEY_KPENTER => Some(SuggestionKey::Enter),
+                KEY_ESC => Some(SuggestionKey::Escape),
+                _ => None,
+            };
+            if let Some(key) = key {
+                match self.selection.key(key, &self.words, self.prefix()) {
+                    SuggestionAction::Navigate(selection) => {
+                        self.selection = selection;
+                        self.revision = self.revision.wrapping_add(1);
+                        self.shown = None;
+                        self.pending_since = Some(Instant::now());
+                        return Action::Execute(vec![]);
+                    }
+                    SuggestionAction::Dismiss => {
+                        self.reset();
+                        return Action::Execute(vec![]);
+                    }
+                    SuggestionAction::Accept(output) => {
+                        self.reset();
+                        return Action::Execute(vec![output]);
+                    }
+                    SuggestionAction::PassThrough => {}
                 }
-                KEY_TAB | KEY_ENTER | KEY_KPENTER if code == KEY_TAB || self.navigated => {
-                    let idx = self.selected.min(self.words.len() - 1);
-                    let word = self.words[idx].clone();
-                    let (delete_before, text) = commit_diff(self.prefix(), &word);
-                    self.reset();
-                    return Action::Execute(vec![Output::Replace {
-                        delete_before,
-                        text,
-                    }]);
-                }
-                KEY_ESC => {
-                    // Windows va macOS bilan bir xil: Esc takliflarni ham, yarim so'zni ham tozalaydi.
-                    self.reset();
-                    return Action::Execute(vec![]);
-                }
-                _ => {}
             }
         }
         self.clear();
@@ -380,6 +375,22 @@ mod tests {
                 assert!(words.iter().any(|w| w == expected), "{prefix}: {words:?}");
             }
         }
+
+        let mut d = Desktop::new(
+            DaemonState::new(),
+            Some(dict),
+            DesktopPrefs::default(),
+            false,
+            false,
+            String::new(),
+        );
+        d.press(KEY_O, key(KEY_O), true);
+        assert!(!d.words.is_empty());
+        d.disable_popup();
+        d.press(KEY_Z, key(KEY_Z), true);
+        assert!(d.words.is_empty());
+        assert_eq!(d.press(KEY_TAB, key(KEY_TAB), true), Action::PassThrough);
+        assert!(d.prefs().suggest);
     }
 
     #[test]
@@ -441,6 +452,26 @@ mod tests {
     }
 
     #[test]
+    fn field_changes_and_missing_panel_cancel_candidates() {
+        let mut d = desktop("old");
+        assert!(d.focus_changed("editor"));
+        for field in [Some("editor"), Some(""), None] {
+            d.press(KEY_A, key(KEY_A), true);
+            d.words = vec!["aka".into()];
+            d.mark_shown(d.revision);
+            if let Some(app) = field {
+                assert!(!d.focus_changed(app));
+                assert!(d.prefix().is_empty());
+                assert_eq!(d.active_app, "editor");
+            } else {
+                d.disable_popup();
+                assert!(d.prefs().suggest);
+            }
+            assert_eq!(d.press(KEY_TAB, key(KEY_TAB), true), Action::PassThrough);
+        }
+    }
+
+    #[test]
     fn focus_and_shortcuts_cancel_candidates() {
         for (allowed, ctrl) in [(false, false), (true, true)] {
             let mut d = desktop("old");
@@ -485,14 +516,19 @@ mod tests {
         d.mark_shown(d.revision);
 
         assert_eq!(d.visible_page(), (&d.words[0..5], None));
+        let previous = d.revision;
         // Up 0 -> 11 (oxirgi element, 5 qatorli oyna: s7..=s11)
         assert_eq!(d.press(KEY_UP, key(KEY_UP), true), Action::Execute(vec![]));
         assert_eq!(d.visible_page(), (&d.words[7..12], Some(4)));
 
         // Sichqoncha bilan 0-ko'rinadigan qatorni ("s7") bosish: "s" saqlanib "7 " qo'shiladi.
-        assert_eq!(d.accept_visible(5), None);
+        assert_eq!(d.accept_visible(previous, 0), None);
+        d.mark_shown(d.revision);
+        d.mark_shown(previous);
+        assert_eq!(d.shown, Some(d.revision));
+        assert_eq!(d.accept_visible(d.revision, 5), None);
         assert_eq!(
-            d.accept_visible(0),
+            d.accept_visible(d.revision, 0),
             Some(vec![Output::Replace {
                 delete_before: 0,
                 text: "7 ".into(),
@@ -622,7 +658,7 @@ mod tests {
     fn exceptions_disable_conversion_for_matching_app() {
         let mut d = desktop("");
         assert!(d.toggle_exception("org.gnome.Terminal"));
-        assert!(d.set_active_app("org.gnome.terminal"));
+        assert!(d.focus_changed("org.gnome.terminal"));
         assert!(d.is_excluded());
         assert_eq!(d.osd_kind(), "excluded");
 

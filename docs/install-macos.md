@@ -1,14 +1,16 @@
 # macOS o'rnatish (`CGEventTap`)
 
-macOS daemon `CGEventTap` orqali tizim bo'ylab ishlaydi (Safari, Chrome, Telegram, Notes, VS Code va boshqa barcha dasturlarda).
+macOS daemon `CGEventTap` orqali tizim bo'ylab ishlaydi (Safari, Chrome, Telegram, Notes, VS Code va boshqa ilovalarda).
 
 ## O'rnatish
 
-### 1-usul: 1 qatorli buyruq (Apple Silicon, Gatekeeper ogohlantirishisiz)
+### 1-usul: 1 qatorli buyruq (Apple Silicon)
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/kho-ja/yangi-klaviyatura/main/scripts/get.sh | bash
 ```
+
+Bu buyruq `.pkg` paketini `/Applications` papkasiga o‘rnatadi va administrator parolini so‘raydi. Quyidagi usullardan faqat bittasini tanlang.
 
 ### 2-usul: `.pkg` o'rnatgich (brauzerdan, Apple Silicon)
 
@@ -38,7 +40,7 @@ O'rnatilgach macOS xavfsizlik qoidasiga ko'ra quyidagi ruxsatlarni yoqing:
    **System Settings → Privacy & Security → Input Monitoring**
    - **`Yangi O'zbek Klaviaturasi`** ko'rinsa, uni ham **ON** qiling.
 
-Ruxsat yoqilgandan **2 soniya** ichida daemon o'zi avtomatik ishga tushadi (qayta ishga tushirish shart emas).
+Ilova ruxsatni avtomatik qayta tekshiradi. Belgi hali ham ruxsat so‘rasa, Finder’da aynan ishlayotgan nusxani toping. Paket orqali o‘rnatilgan ilova `/Applications` ichida, foydalanuvchi uchun o‘rnatilgani esa `~/Applications` ichida bo‘ladi.
 
 ## Foydalanish va tugma birikmalari
 
@@ -59,13 +61,14 @@ Menu bar'dagi belgi klaviaturaning joriy holatini ko'rsatadi:
 - **Xatolik (Error)** — `CGEventTap` ishga tushmadi yoki matn kiritishda xatolik yuz berdi.
 
 Menu bar menyusi orqali quyidagi oynalar va funksiyalar mavjud:
-- **Sozlamalar** — 4 bo'limli oyna:
+- **Sozlamalar** — 5 bo'limli oyna:
   - *Umumiy*: klaviaturani yoqib-o'chirish, tizim bilan birga ishga tushirish, ekran indikatori (OSD).
-  - *Yozish*: aqlli model, so'z takliflari, katta harf (`auto_capitalize`), zaxira `Shift+` tugmalari.
+  - *Yoziş*: aqlli model, so'z takliflari, katta harf (`auto_capitalize`), zaxira `Shift+` tugmalari.
   - *Ilovalar*: konvertatsiya o'chiriladigan istisno ilovalar ro'yxati.
   - *Maxfiylik*: parol maydonlaridan avtomatik himoya va mahalliy (oflayn) ishlash ma'lumoti.
+  - *Haqida* bo‘limidan tanishtiruvni qayta ochishingiz mumkin.
 - **Ekran indikatori (OSD)** — rejim o'zgarganda (`Ctrl + Option + Y`, `Ctrl + Option + L` yoki istisno) kursor/karetka yonida qisqa xabar ko'rsatadi.
-- **So'z takliflari (Suggestions)** — yozish jarayonida lug'at asosida so'z variantlarini taklif qiladi (`Tab` / `Enter` / strelkalar bilan tanlash).
+- **So'z takliflari (Suggestions)** — yozish jarayonida lug'at asosida so'z variantlarini taklif qiladi (birinchi taklif uchun `Tab`, boshqasini tanlash uchun ↑/↓ va tasdiqlash uchun `Enter`).
 - **Ilova istisnolari** — joriy ilovani menu bar'dan bir bosishda istisnolar ro'yxatiga qo'shish yoki olib tashlash mumkin.
 
 ## Sozlamalar va loglar qayerda saqlanadi

@@ -238,7 +238,14 @@ fn open(menu: bool) -> bool {
             );
         }
         let dpi = GetDpiForWindow(h).max(96);
-        let (w, hgt) = if menu { (306, 266) } else { (652, 398) };
+        let (w, hgt) = if menu {
+            (306, 266)
+        } else {
+            (
+                yk_desktop_ui::SETTINGS_WIDTH,
+                yk_desktop_ui::SETTINGS_HEIGHT,
+            )
+        };
         let mut b = RECT {
             right: w * dpi as i32 / 96,
             bottom: hgt * dpi as i32 / 96,
@@ -273,30 +280,25 @@ fn open(menu: bool) -> bool {
         true
     }
 }
-fn hit(page: i32, x: i32, y: i32) -> i32 {
-    if page == 4 && (326..374).contains(&y) && (208..630).contains(&x) {
-        return if x < 418 {
-            7
-        } else if x < 521 {
-            8
+fn settings_input(page: i32) -> yk_desktop_ui::SettingsInput {
+    yk_desktop_ui::SettingsInput {
+        tab: (page - 2) as u8,
+        apps: if page == 4 {
+            exceptions::page_len()
         } else {
-            9
-        };
+            0
+        },
+        dictionary: popup::available(),
+        model: crate::model_available(),
     }
-    if page != 1 && (12..174).contains(&x) && (83..313).contains(&y) && (y - 83) % 46 < 40 {
-        return 10 + (y - 83) / 46;
+}
+
+fn hit(page: i32, x: i32, y: i32) -> i32 {
+    if page != 1 {
+        return settings_input(page).hit(x, y);
     }
-    let (left, right, step, n) = match page {
-        1 => (8, 298, 45, 4),
-        // `Umumiy` (4 ta interaktiv qator) va `Yoziş` (4 ta qator, lekin 4-qator
-        // "Zaxira tugmalar" faqat ma'lumot — bosilmaydi) Slint da 60px kompakt qadamda chiziladi.
-        2 => (194, 644, 60, 4),
-        3 => (194, 644, 60, 3),
-        4 | 6 => (194, 644, 72, 3),
-        _ => return -1,
-    };
-    if (left..right).contains(&x) && (76..76 + n * step).contains(&y) {
-        (y - 76) / step
+    if (8..298).contains(&x) && (76..256).contains(&y) {
+        (y - 76) / 45
     } else {
         -1
     }
@@ -331,23 +333,11 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESU
                 exceptions::next(if (w.0 >> 16) as i16 > 0 { -1 } else { 1 });
             }
             WM_KEYDOWN if matches!(w.0, 9 | 38 | 40) => {
-                let mut targets = if menu {
-                    vec![]
+                let targets: Vec<i32> = if menu {
+                    (0..4).collect()
                 } else {
-                    vec![10, 11, 12, 13, 14]
+                    settings_input(page).targets().collect()
                 };
-                if page == 6 {
-                    targets.push(2);
-                }
-                if page == 3 {
-                    // 4-qator ("Zaxira tugmalar") faqat ma'lumot bo'lgani uchun fokus olmaydi.
-                    targets.extend(0..3);
-                } else if page <= 4 {
-                    targets.extend(0..rows(page, false, false).len() as i32);
-                }
-                if page == 4 {
-                    targets.extend([7, 8, 9]);
-                }
                 let current = HOVER.get();
                 let previous = w.0 == 38;
                 let next = match targets.iter().position(|&i| current == (h, i)) {
@@ -516,11 +506,13 @@ mod tests {
         assert_eq!(super::hit(1, 28, 187), 2);
         assert_eq!(super::hit(1, 28, 277), -1);
         assert_eq!(super::hit(4, 580, 350), 9);
-        assert_eq!(super::hit(2, 600, 254), 2);
+        assert_eq!(super::hit(2, 600, 253), 2);
         assert_eq!(super::hit(2, 600, 280), 3);
-        assert_eq!(super::hit(3, 600, 254), 2);
+        assert_eq!(super::hit(3, 600, 253), 2);
         assert_eq!(super::hit(3, 600, 280), -1);
-        assert_eq!(super::hit(4, 600, 108), 0);
+        assert_eq!(super::hit(4, 600, 108), -1);
         assert_eq!(super::hit(5, 70, 146), 11);
+        assert_eq!(super::hit(2, 600, 254), -1);
+        assert_eq!(super::hit(6, 600, 108), -1);
     }
 }

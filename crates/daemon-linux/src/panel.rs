@@ -17,7 +17,7 @@ pub enum HelperCommand<'a> {
         app_id: &'a str,
     },
     Shown(u64),
-    Accept(usize),
+    Accept(u64, usize),
     Toggle(&'a str),
     Exception(&'a str),
     Seen,
@@ -123,7 +123,8 @@ pub fn parse_helper_command(msg: &str) -> Option<HelperCommand<'_>> {
         return rest.trim().parse::<u64>().ok().map(HelperCommand::Shown);
     }
     if let Some(rest) = msg.strip_prefix("accept ") {
-        return rest.trim().parse::<usize>().ok().map(HelperCommand::Accept);
+        let (rev, index) = rest.split_once(' ')?;
+        return Some(HelperCommand::Accept(rev.parse().ok()?, index.parse().ok()?));
     }
     if let Some(rest) = msg.strip_prefix("toggle ") {
         let target = rest.trim();
@@ -158,6 +159,36 @@ pub struct PollOutcome {
     pub outputs: Vec<Output>,
 }
 
+/// GTK kursor harakatida kadr jarayonini kutmasligi uchun to‘rtburchaklar bir marta uzatiladi.
+pub fn settings_layout() -> String {
+    use yk_desktop_ui::{
+        settings_rect, SettingsInput, SETTINGS_HEIGHT, SETTINGS_TABS, SETTINGS_WIDTH,
+    };
+    let tabs: Vec<Vec<_>> = (0..SETTINGS_TABS.len() as u8)
+        .map(|tab| {
+            let input = SettingsInput {
+                tab,
+                apps: 3,
+                dictionary: true,
+                model: true,
+            };
+            input
+                .targets()
+                .map(|id| {
+                    let r = settings_rect(tab, id);
+                    format!("[{id},{},{},{},{}]", r.x, r.y, r.w, r.h)
+                })
+                .collect()
+        })
+        .collect();
+    let pages = tabs
+        .iter()
+        .map(|items| format!("[{}]", items.join(",")))
+        .collect::<Vec<_>>()
+        .join(",");
+    format!("[{SETTINGS_WIDTH},{SETTINGS_HEIGHT},[{pages}]]")
+}
+
 #[cfg(target_os = "linux")]
 mod linux_panel {
     use super::*;
@@ -186,6 +217,7 @@ mod linux_panel {
             let child = Command::new("/usr/bin/python3")
                 .args(["-I", "-c", include_str!("panel.py")])
                 .arg(std::env::current_exe()?)
+                .arg(settings_layout())
                 .stdin(Stdio::from(OwnedFd::from(peer)))
                 .spawn()?;
             let panel = Self {
@@ -273,14 +305,8 @@ mod linux_panel {
                     } => {
                         let prev_excluded = d.is_excluded();
                         self.password = password;
-                        if !app_id.is_empty() && d.set_active_app(app_id) {
-                            self.state_dirty = true;
-                            self.popup_dirty = true;
-                        }
-                        if password {
-                            d.reset();
-                            self.popup_dirty = true;
-                        }
+                        self.state_dirty |= d.focus_changed(app_id);
+                        self.popup_dirty = true;
                         if !prev_excluded && d.is_excluded() {
                             self.show_osd(d, "excluded");
                         }
@@ -288,8 +314,8 @@ mod linux_panel {
                     HelperCommand::Shown(rev) => {
                         d.mark_shown(rev);
                     }
-                    HelperCommand::Accept(index) => {
-                        if let Some(outputs) = d.accept_visible(index) {
+                    HelperCommand::Accept(rev, index) => {
+                        if let Some(outputs) = d.accept_visible(rev, index) {
                             out.outputs.extend(outputs);
                             self.popup_dirty = true;
                         }
@@ -408,7 +434,9 @@ mod tests {
             })
         );
         assert_eq!(parse_helper_command("shown 42"), Some(HelperCommand::Shown(42)));
-        assert_eq!(parse_helper_command("accept 2"), Some(HelperCommand::Accept(2)));
+        assert_eq!(parse_helper_command("accept 42 2"), Some(HelperCommand::Accept(42, 2)));
+        assert_eq!(parse_helper_command("accept 2"), None);
+        assert_eq!(parse_helper_command("accept 42 2 1"), None);
         assert_eq!(
             parse_helper_command("toggle auto_capitalize"),
             Some(HelperCommand::Toggle("auto_capitalize"))

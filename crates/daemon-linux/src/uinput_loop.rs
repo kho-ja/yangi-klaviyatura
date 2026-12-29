@@ -122,6 +122,10 @@ pub fn run(
         }
     };
 
+    if panel.is_none() {
+        desktop.disable_popup();
+    }
+
     println!("[yangi-klaviyatura] Linux evdev+uinput faol (Ctrl+C — to'xtatish).");
 
     while RUNNING.load(Ordering::SeqCst) {
