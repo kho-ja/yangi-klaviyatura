@@ -195,7 +195,6 @@ jobs:
     needs: [build-windows, build-macos, build-linux]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -204,16 +203,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
           (cd dist && sha256sum -c *.sha256.txt)
-          notes=(--generate-notes)
-          if [[ -f "docs/releases/$VERSION.md" ]]; then
-            notes=(--notes-file "docs/releases/$VERSION.md")
+          # Preserve the matching draft's notes and media when publishing a tag.
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft | grep -qx true; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes \
+              --repo "$GITHUB_REPOSITORY" --title "Yangi O'zbek Klaviaturasi ${GITHUB_REF_NAME}"
           fi
-          if [[ "$VERSION" == 0.6.0 ]]; then
-            cp docs/assets/birinchi-soz.{mp4,uz.srt} dist/
-          fi
-          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "Yangi O'zbek Klaviaturasi ${GITHUB_REF_NAME}" \
-            "${notes[@]}"

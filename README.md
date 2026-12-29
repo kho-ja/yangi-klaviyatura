@@ -2,9 +2,9 @@
 
 Odatdagidek `G'isht o'zbekcha` deb yozing. Natija — **Ğişt özbekça**. So‘z takliflari kompyuteringizdagi lug‘atdan olinadi va internetsiz ham ishlaydi.
 
-[![Birinçi söz — Yangi Klaviyatura v0.6.0 videosini ko‘rish](docs/assets/birinchi-soz.jpg)](https://github.com/kho-ja/yangi-klaviyatura/blob/main/docs/assets/birinchi-soz.mp4)
+[![Birinçi söz — Yangi Klaviyatura v0.6.0 videosini ko‘rish](docs/assets/birinchi-soz.jpg)](https://github.com/kho-ja/yangi-klaviyatura/releases/download/v0.6.0/birinchi-soz.mp4)
 
-[▶ Birinçi söz](https://github.com/kho-ja/yangi-klaviyatura/blob/main/docs/assets/birinchi-soz.mp4) · 1 daqiqa 12 soniya · O‘zbekcha ovoz va [subtitrlar](docs/assets/birinchi-soz.uz.srt)
+[▶ Birinçi söz](https://github.com/kho-ja/yangi-klaviyatura/releases/download/v0.6.0/birinchi-soz.mp4) · 1 daqiqa 12 soniya · O‘zbekcha ovoz va [subtitrlar](https://github.com/kho-ja/yangi-klaviyatura/releases/download/v0.6.0/birinchi-soz.uz.srt)
 
 ## O‘rnatish
 
