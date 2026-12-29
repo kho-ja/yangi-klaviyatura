@@ -32,7 +32,7 @@ UDEV_RULE="/etc/udev/rules.d/99-yangi-klaviyatura.rules"
 DATA_URL="${YANGI_DATA_URL:-https://github.com/kho-ja/yangi-klaviyatura/releases/download/v0.2.0/yangi-klaviyatura-data-0.2.0.tar.gz}"
 
 if ! /usr/bin/python3 -I -c 'import gi; gi.require_foreign("cairo"); gi.require_version("Gtk","3.0"); gi.require_version("Atspi","2.0"); from gi.repository import Gtk, Atspi'; then
-    echo "Install python3-gi, python3-gi-cairo, gir1.2-gtk-3.0, gir1.2-atspi-2.0 and at-spi2-core first." >&2
+    echo "Avval python3-gi, python3-gi-cairo, gir1.2-gtk-3.0, gir1.2-atspi-2.0 va at-spi2-core paketlarini örnating." >&2
     exit 1
 fi
 
@@ -44,7 +44,7 @@ if [ -n "${YANGI_LINUX_BIN:-}" ] && [ -f "$YANGI_LINUX_BIN" ]; then
 elif [ -f "$SCRIPT_DIR/yangi-klaviyatura-linux" ]; then
     binary="$SCRIPT_DIR/yangi-klaviyatura-linux"
 else
-    echo "Building yangi-klaviyatura-linux (release)..."
+    echo "Yangi Klaviyatura (linux) yiğilmoqda…"
     cargo build --release --manifest-path "$REPO_ROOT/Cargo.toml" -p yangi-klaviyatura-linux
     binary="$REPO_ROOT/target/release/yangi-klaviyatura-linux"
 fi
@@ -68,38 +68,38 @@ copy_data_source() {
 
 if [ -n "${YANGI_KLAVIYATURA_DATA:-}" ] && { [ -f "$YANGI_KLAVIYATURA_DATA/model.ykmm" ] || [ -f "$YANGI_KLAVIYATURA_DATA/model.bin" ]; }; then
     copy_data_source "$YANGI_KLAVIYATURA_DATA"
-    echo "Staged data from YANGI_KLAVIYATURA_DATA=$YANGI_KLAVIYATURA_DATA"
+    echo "Ma’lumotlar tayyorlandi — YANGI_KLAVIYATURA_DATA=$YANGI_KLAVIYATURA_DATA"
 elif [ -f "$SCRIPT_DIR/data/model.ykmm" ] || [ -f "$SCRIPT_DIR/data/model.bin" ]; then
     copy_data_source "$SCRIPT_DIR/data"
     bundled_data=1
-    echo "Staged data from $SCRIPT_DIR/data"
+    echo "Ma’lumotlar tayyorlandi — $SCRIPT_DIR/data"
 elif [ -f "$REPO_ROOT/target/release/data/model.ykmm" ] || [ -f "$REPO_ROOT/target/release/data/model.bin" ]; then
     copy_data_source "$REPO_ROOT/target/release/data"
-    echo "Staged data from $REPO_ROOT/target/release/data"
+    echo "Ma’lumotlar tayyorlandi — $REPO_ROOT/target/release/data"
 elif [ -f "$DATA_DIR/model.ykmm" ] || [ -f "$DATA_DIR/model.bin" ]; then
     copy_data_source "$DATA_DIR"
-    echo "Reusing existing data from $DATA_DIR"
+    echo "Mavjud ma’lumotlar işlatiladi — $DATA_DIR"
 else
-    echo "Downloading model + lexicon data bundle ($VERSION)..."
+    echo "Model va luğat yuklanmoqda ($VERSION)..."
     tmp_tar="$WORK/data.tar.gz"
     if curl -fSL "$DATA_URL" -o "$tmp_tar"; then
         tar -xzf "$tmp_tar" -C "$STAGE_DATA"
-        echo "Downloaded data bundle."
+        echo "Model va luğat yuklandi."
     else
-        echo "Warning: could not download data bundle from $DATA_URL" >&2
+        echo "Ma’lumotlarni yuklab bölmadi — $DATA_URL" >&2
     fi
 fi
 
 # Build mapped model and suggestions if only model.bin / lexicon.bin are present
 if [ ! -f "$STAGE_DATA/model.ykmm" ] && [ -f "$STAGE_DATA/model.bin" ] && [ -f "$REPO_ROOT/Cargo.toml" ]; then
-    echo "Building model.ykmm from model.bin..."
+    echo "model.bin asosida model.ykmm yaratilmoqda…"
     cargo run --locked --release --manifest-path "$REPO_ROOT/Cargo.toml" \
         -p yangi-klaviyatura-engine --bin build_mapped -- \
         "$STAGE_DATA/model.bin" "$STAGE_DATA/model.ykmm"
 fi
 
 if [ ! -f "$STAGE_DATA/suggestions.bin" ] && [ -f "$STAGE_DATA/lexicon.bin" ] && [ -f "$REPO_ROOT/Cargo.toml" ]; then
-    echo "Building suggestions.bin from lexicon.bin..."
+    echo "lexicon.bin asosida suggestions.bin yaratilmoqda…"
     cargo run --locked --release --manifest-path "$REPO_ROOT/Cargo.toml" \
         -p yangi-klaviyatura-engine --bin build_suggestions -- \
         "$STAGE_DATA"
@@ -158,7 +158,7 @@ if [ -n "$ASSETS_SRC" ]; then
         fi
     done
 else
-    echo "Warning: UI/audio assets directory not found; tray will use fallback icons." >&2
+    echo "Tasvir va tovüşlar papkasi topilmadi. Menyuda zaxira belgilar körsatiladi." >&2
 fi
 
 # Share the scalable launcher icon with the XDG autostart entry.
@@ -180,17 +180,17 @@ mv -f "$bin_tmp" "$BIN_DIR/yangi-klaviyatura-linux"
 if [ -f "$DATA_DIR/model.ykmm" ] || [ -f "$DATA_DIR/model.bin" ]; then
     result="$("$BIN_DIR/yangi-klaviyatura-linux" --data "$DATA_DIR" --selftest "G'isht o'zbekcha ")"
     if [[ "$result" != *"model: yuklangan"* || "$result" != *"Ğişt özbekça"* ]]; then
-        echo "Linux selftest failed: $result" >&2
+        echo "Linux sinovida xato — $result" >&2
         exit 1
     fi
-    echo "Selftest passed: model loaded and conversion verified."
+    echo "Model yuklandi. Yozuvni ögiriş sinovdan ötdi."
 else
     result="$("$BIN_DIR/yangi-klaviyatura-linux" --data "$DATA_DIR" --selftest "G'isht o'zbekcha ")"
     if [[ "$result" != *"Ğişt"* ]]; then
-        echo "Linux selftest failed: $result" >&2
+        echo "Linux sinovida xato — $result" >&2
         exit 1
     fi
-    echo "Selftest passed (rules-only; model not found in $DATA_DIR)."
+    echo "Qoidalar sinovdan ötdi. $DATA_DIR içida model topilmadi."
 fi
 
 # 6. Install desktop entry
@@ -208,16 +208,16 @@ EOF
 
 # 7. One-time udev rule + input group for /dev/uinput and /dev/input/event*
 if [ ! -f "$UDEV_RULE" ]; then
-    echo "Installing udev rule for /dev/uinput (sudo required)..."
+    echo "/dev/uinput uçun udev qoidasi örnatilmoqda (sudo kerak)…"
     echo 'KERNEL=="uinput", MODE="0660", GROUP="input", OPTIONS+="static_node=uinput"' | sudo tee "$UDEV_RULE" >/dev/null
     sudo udevadm control --reload-rules
     sudo udevadm trigger /dev/uinput || true
 fi
 
 if ! id -nG "$USER" | grep -qw input; then
-    echo "Adding $USER to 'input' group (sudo required)..."
+    echo "$USER input guruhiga qöşilmoqda (sudo kerak)…"
     sudo usermod -aG input "$USER"
-    echo "NOTE: Log out and log back in once so the 'input' group takes effect."
+    echo "input guruhi ruxsatlari kuçga kirişi uçun tizimdan çiqib, qayta kiring."
 fi
 
 # 8. Install and start systemd user service
@@ -241,5 +241,5 @@ systemctl --user enable yangi-klaviyatura.service
 systemctl --user restart yangi-klaviyatura.service
 
 echo ""
-echo "Installed Yangi O'zbek Klaviaturasi ($VERSION) for Linux (Wayland & X11)."
-echo "Ctrl+Alt+Y — yoqish/o'chirish, Ctrl+Alt+L — yangi alifbo / eski yozuv, ↑/↓ — tanlash, Tab — qabul qilish"
+echo "Yangi Klaviyatura ($VERSION) Linux uçun örnatildi."
+echo "Ctrl+Alt+Y — yoqiş yoki öçiriş. Ctrl+Alt+L — yozuvni almaştiriş."

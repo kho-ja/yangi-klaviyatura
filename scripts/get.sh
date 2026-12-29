@@ -1,68 +1,74 @@
 #!/usr/bin/env bash
-# Universal one-line installer for Linux & macOS:
-#   curl -fsSL https://raw.githubusercontent.com/kho-ja/yangi-klaviyatura/main/scripts/get.sh | bash
+# Run as the desktop user. Only the package manager needs sudo.
 set -euo pipefail
 
-REPO="kho-ja/yangi-klaviyatura"
-OS="$(uname -s)"
-ARCH="$(uname -m)"
-
-TAG="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n1)"
-if [ -z "$TAG" ]; then
-    echo "Could not determine latest release tag from GitHub." >&2
-    exit 1
-fi
-VERSION="${TAG#v}"
-BASE_URL="https://github.com/${REPO}/releases/download/${TAG}"
-TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "$TMP_DIR"' EXIT
-
-case "$OS" in
-    Darwin)
-        case "$ARCH" in
-            arm64|aarch64) ;;
-            *)
-                echo "Prebuilt macOS packages are currently Apple Silicon (arm64) only (detected: $ARCH)." >&2
-                echo "Build from source with: git clone https://github.com/${REPO} && bash yangi-klaviyatura/scripts/install-macos.sh" >&2
-                exit 1
-                ;;
-        esac
-        PKG="Yangi-Ozbek-Klaviaturasi-${VERSION}-macos-aarch64.pkg"
-        echo "Downloading ${PKG}..."
-        curl -fSL "${BASE_URL}/${PKG}" -o "${TMP_DIR}/${PKG}"
-        echo "Installing ${PKG} (sudo password required)..."
-        sudo installer -pkg "${TMP_DIR}/${PKG}" -target /
-        echo ""
-        echo "Installed Yangi O'zbek Klaviaturasi ${TAG}!"
-        echo "When the Accessibility dialog appears, click 'Open System Settings' and enable it."
-        echo "Toggle on/off anytime with: Ctrl+Option+Y (switch script: Ctrl+Option+L)"
-        ;;
-    Linux)
-        if [ "$ARCH" != "x86_64" ]; then
-            echo "Prebuilt Linux binaries are currently x86_64 only (detected: $ARCH)." >&2
-            echo "Build from source with: git clone https://github.com/${REPO} && bash yangi-klaviyatura/scripts/install-linux.sh" >&2
-            exit 1
-        fi
-        if command -v apt-get >/dev/null 2>&1 && command -v dpkg >/dev/null 2>&1; then
-            DEB="yangi-klaviyatura_${VERSION}_amd64.deb"
-            echo "Downloading ${DEB}..."
-            curl -fSL "${BASE_URL}/${DEB}" -o "${TMP_DIR}/${DEB}"
-            echo "Installing ${DEB}..."
-            sudo apt-get install -y "${TMP_DIR}/${DEB}" || sudo dpkg -i "${TMP_DIR}/${DEB}"
+repo="kho-ja/yangi-klaviyatura"
+os="$(uname -s)"
+arch="$(uname -m)"
+case "$os/$arch" in
+    Darwin/arm64|Darwin/aarch64) format=pkg ;;
+    Linux/x86_64)
+        if command -v apt-get >/dev/null && command -v dpkg >/dev/null; then
+            format=deb
         else
-            TAR="yangi-klaviyatura-${VERSION}-linux-x86_64.tar.gz"
-            echo "Downloading ${TAR}..."
-            curl -fSL "${BASE_URL}/${TAR}" -o "${TMP_DIR}/${TAR}"
-            tar -xzf "${TMP_DIR}/${TAR}" -C "${TMP_DIR}"
-            bash "${TMP_DIR}/yangi-klaviyatura-${VERSION}-linux-x86_64/install-linux.sh"
+            format=tar
         fi
-        echo ""
-        echo "Installed Yangi O'zbek Klaviaturasi ${TAG}!"
-        echo "Toggle on/off anytime with: Ctrl+Alt+Y (switch script: Ctrl+Alt+L)"
-        echo "NOTE: If you were just added to the 'input' group, log out and log back in once so it takes effect."
         ;;
     *)
-        echo "Unsupported OS: $OS. See https://github.com/${REPO}/releases/latest" >&2
+        echo "$os ($arch) uçun tayyor paket yöq. https://github.com/$repo#örnatiş" >&2
         exit 1
         ;;
 esac
+
+download() {
+    curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 "$@"
+}
+
+url="$(download -o /dev/null -w '%{url_effective}' "https://github.com/$repo/releases/latest")"
+tag="${url##*/}"
+if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo "GitHub’dan sönggi versiyani aniqlab bölmadi." >&2
+    exit 1
+fi
+version="${tag#v}"
+case "$format" in
+    pkg) file="Yangi-Ozbek-Klaviaturasi-$version-macos-aarch64.pkg" ;;
+    deb) file="yangi-klaviyatura_${version}_amd64.deb" ;;
+    tar) file="yangi-klaviyatura-$version-linux-x86_64.tar.gz" ;;
+esac
+
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+base="https://github.com/$repo/releases/download/$tag"
+echo "$file yuklanmoqda…"
+download "$base/$file.sha256.txt" -o "$tmp/checksum"
+download "$base/$file" -o "$tmp/$file"
+expected="$(cat "$tmp/checksum")"
+if [ "$os" = Darwin ]; then
+    actual="$(cd "$tmp" && shasum -a 256 "$file")"
+else
+    actual="$(cd "$tmp" && sha256sum "$file")"
+fi
+if [ -z "$actual" ] || [ "$actual" != "$expected" ]; then
+    echo "SHA-256 mos kelmadi. Örnatiş töxtatildi." >&2
+    exit 1
+fi
+
+echo "SHA-256 tekşirildi. Yangi Klaviyatura $tag örnatilmoqda…"
+case "$format" in
+    pkg) sudo installer -pkg "$tmp/$file" -target / ;;
+    deb) sudo apt-get install -y "$tmp/$file" ;;
+    tar)
+        tar -xzf "$tmp/$file" -C "$tmp"
+        bash "$tmp/${file%.tar.gz}/install-linux.sh"
+        ;;
+esac
+
+echo "Yangi Klaviyatura $tag örnatildi."
+if [ "$os" = Darwin ]; then
+    echo "System Settings → Privacy & Security → Accessibility bölimida ilovaga ruxsat bering."
+    echo "Ctrl+Option+Y — yoqiş yoki öçiriş. Ctrl+Option+L — yozuvni almaştiriş."
+else
+    echo "input guruhiga yangi qöşilgan bölsangiz, tizimdan çiqib, qayta kiring."
+    echo "Ctrl+Alt+Y — yoqiş yoki öçiriş. Ctrl+Alt+L — yozuvni almaştiriş."
+fi
